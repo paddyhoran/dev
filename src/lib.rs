@@ -6,6 +6,7 @@ pub mod config;
 pub mod editor;
 pub mod error;
 pub mod git;
+pub mod herdr;
 pub mod picker;
 pub mod version_file;
 

@@ -51,6 +51,9 @@ impl Fixture {
         Command::new(env!("CARGO_BIN_EXE_dev"))
             .args(args)
             .current_dir(cwd)
+            // Keep tests from creating real workspaces if `cargo test` is
+            // itself run inside a herdr pane.
+            .env_remove("HERDR_ENV")
             .output()
             .expect("run dev binary")
     }

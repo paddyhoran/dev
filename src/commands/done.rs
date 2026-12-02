@@ -3,6 +3,7 @@ use crate::editor;
 use crate::error::DevError;
 use crate::git::conflict::Resolution;
 use crate::git::{Repo, cherry, worktree};
+use crate::herdr;
 use crate::picker::Prompter;
 use anyhow::{Result, bail};
 use std::collections::HashSet;
@@ -70,6 +71,10 @@ pub fn run_with_editor(repo: &Repo, prompter: &dyn Prompter, editor_bin: &str) -
             return Ok(());
         }
     }
+
+    // Close the herdr workspace first so nothing is sitting in the worktree
+    // when it's removed.
+    herdr::close_workspace(&feature.branch);
 
     let path = feature.path.to_string_lossy();
     repo.git.run(&["worktree", "remove", &path])?;
