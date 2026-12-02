@@ -1,21 +1,21 @@
 # Personal Development Workflow
 
-This repository contains the implemenation of `dev` a CLI tool that implements my personal 
+This repository contains the implementation of `dev` a CLI tool that implements my personal 
 workflow system that I use in the new "agentic coding" era when I am operating in "solo" 
 mode (i.e. my collaborators are agents not humans).  It is evolving all the time...
 
 ## General Concept
 
-I am not yet at the point of running a software factory and I'm not sure I ever will.  I
+I am not yet at the point of running a software factory and I'm not sure if I ever will.  I
 **still review and hold myself accountable** for all code merged.
 
-To this end, I operate a funnel of sorts where "features" live on branches can and can be 
+To this end, I operate a funnel of sorts where "features" live on branches and can be 
 worked on in parallel.  Within each feature branch I use conventional commits and review
 all code, I hold myself to the same standards as `main` on these branches.
 
-I then use a separate process to pull in updates to all my feature branches into `main`.
+I then use a separate process to pull in updates from all my feature branches into `main`.
 As this process is done the changelog, versions and tags are all updated and pushed.  So 
-"features" are not done until funnelled through the process of added them to main.
+"features" are not done until funneled through the process of added them to main.
 
 ## Commands at a glance
 
@@ -41,8 +41,6 @@ The command `dev new <name>` will:
 
 You now have an isolated working directory and branch. Nothing here affects `main` or any
 other feature until you explicitly merge it back.
-
-I use WezTerm workspaces to switch between feature branches.
 
 ## 2 - Commiting Changes (feature or `main`)
 
