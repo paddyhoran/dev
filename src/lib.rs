@@ -25,6 +25,6 @@ pub fn run() -> Result<()> {
         Command::Sync => commands::sync::run(&repo, &DialoguerPrompter),
         Command::Update => commands::update::run(&repo, &DialoguerPrompter),
         Command::Bump => commands::bump::run(&repo),
-        Command::Done => commands::done::run(&repo),
+        Command::Done => commands::done::run(&repo, &DialoguerPrompter),
     }
 }

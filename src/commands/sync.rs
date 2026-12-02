@@ -7,10 +7,10 @@ use anyhow::Result;
 
 /// A feature branch's oldest commit not yet merged into main — the one
 /// `sync` would apply next for that branch.
-struct Candidate {
-    branch: String,
-    sha: String,
-    subject: String,
+pub(super) struct Candidate {
+    pub branch: String,
+    pub sha: String,
+    pub subject: String,
 }
 
 impl Candidate {
@@ -62,24 +62,10 @@ pub fn run_with_editor(repo: &Repo, prompter: &dyn Prompter, editor_bin: &str) -
 
         for idx in chosen {
             let candidate = &candidates[idx];
-            if repo
-                .git
-                .run(&["cherry-pick", candidate.sha.as_str()])
-                .is_err()
-            {
-                println!(
-                    "cherry-pick of `{}` from `{}` conflicted",
-                    &candidate.sha[..7],
-                    candidate.branch
-                );
-                if conflict::resolve_or_abort(repo, prompter, editor_bin, "cherry-pick")?
-                    == Resolution::Aborted
-                {
-                    println!("dev sync: stopping after an aborted cherry-pick");
-                    break 'outer;
-                }
+            if apply_candidate(repo, prompter, editor_bin, candidate)? == Resolution::Aborted {
+                println!("dev sync: stopping after an aborted cherry-pick");
+                break 'outer;
             }
-            repo.git.run(&["push"])?;
             synced_any = true;
         }
     }
@@ -94,7 +80,7 @@ pub fn run_with_editor(repo: &Repo, prompter: &dyn Prompter, editor_bin: &str) -
 /// One candidate per feature branch: its oldest commit not yet merged into
 /// main, by patch content (`git cherry -v`) rather than SHA — see
 /// `git::cherry` for why that's the right comparison.
-fn next_candidates(repo: &Repo) -> Result<Vec<Candidate>> {
+pub(super) fn next_candidates(repo: &Repo) -> Result<Vec<Candidate>> {
     let main = repo.main_branch()?;
     let features = worktree::list_features(&repo.git, &repo.root)?;
 
@@ -110,4 +96,33 @@ fn next_candidates(repo: &Repo) -> Result<Vec<Candidate>> {
         }
     }
     Ok(candidates)
+}
+
+/// Cherry-pick `candidate` onto main (resolving conflicts interactively if
+/// needed) and push immediately. Returns `Aborted` — without pushing — if the
+/// user gave up on a conflict. Shared by `sync` and `done`.
+pub(super) fn apply_candidate(
+    repo: &Repo,
+    prompter: &dyn Prompter,
+    editor_bin: &str,
+    candidate: &Candidate,
+) -> Result<Resolution> {
+    let mut resolution = Resolution::Continued;
+    if repo
+        .git
+        .run(&["cherry-pick", candidate.sha.as_str()])
+        .is_err()
+    {
+        println!(
+            "cherry-pick of `{}` from `{}` conflicted",
+            &candidate.sha[..7],
+            candidate.branch
+        );
+        resolution = conflict::resolve_or_abort(repo, prompter, editor_bin, "cherry-pick")?;
+        if resolution == Resolution::Aborted {
+            return Ok(resolution);
+        }
+    }
+    repo.git.run(&["push"])?;
+    Ok(resolution)
 }
