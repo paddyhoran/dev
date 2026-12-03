@@ -8,6 +8,7 @@ pub mod error;
 pub mod git;
 pub mod herdr;
 pub mod picker;
+pub mod tickets_file;
 pub mod version_file;
 
 use anyhow::Result;
