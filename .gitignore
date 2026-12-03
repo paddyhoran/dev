@@ -6,3 +6,6 @@ target
 
 # `dev new`'s feature worktrees
 /.worktrees/
+
+/.idea
+/temp
