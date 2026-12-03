@@ -1,4 +1,5 @@
 use clap::{Parser, Subcommand};
+use std::path::PathBuf;
 
 #[derive(Debug, Parser)]
 #[command(
@@ -39,4 +40,16 @@ pub enum Command {
     /// Finish and remove a fully-merged feature branch
     #[command(alias = "d")]
     Done,
+
+    /// Create Jira tickets from a tickets file, under an epic
+    #[command(alias = "t")]
+    Tickets {
+        /// Markdown file of tickets (see the README for the format)
+        path: PathBuf,
+
+        /// Parse and validate the file and show what would be created,
+        /// without contacting Jira
+        #[arg(long)]
+        dry_run: bool,
+    },
 }

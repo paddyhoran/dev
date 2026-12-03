@@ -30,5 +30,8 @@ pub fn run() -> Result<()> {
         Command::Update => commands::update::run(&repo, &DialoguerPrompter),
         Command::Bump => commands::bump::run(&repo),
         Command::Done => commands::done::run(&repo, &DialoguerPrompter),
+        Command::Tickets { path, dry_run } => {
+            commands::tickets::execute(&repo, &path, dry_run, &DialoguerPrompter)
+        }
     }
 }

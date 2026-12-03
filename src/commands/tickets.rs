@@ -1,8 +1,12 @@
+use crate::config::Config;
+use crate::git::Repo;
 use crate::issue_tracker::{CreatedIssue, IssueKind, IssueTracker, NewTicket};
+use crate::jira::JiraTracker;
 use crate::picker::Prompter;
-use crate::tickets_file::{Ticket, TicketFile};
+use crate::tickets_file::{Ticket, TicketFile, parse_and_validate};
 use anyhow::{Context, Result, bail};
 use std::collections::HashMap;
+use std::path::Path;
 
 /// How many open epics the picker offers. There is no pagination, so a
 /// project with more than this gets a note and can still create a new epic.
@@ -29,6 +33,60 @@ pub struct Report {
     pub failed: Vec<(String, String)>,
     /// Never offered, because the user quit first.
     pub not_reached: Vec<String>,
+}
+
+/// `dev tickets <path> [--dry-run]`. The file is read and checked first, so a
+/// malformed file fails fast without needing the config, `acli` or a login.
+pub fn execute(repo: &Repo, path: &Path, dry_run: bool, prompter: &dyn Prompter) -> Result<()> {
+    let file = load(path)?;
+
+    if dry_run {
+        // Dry-run must work offline and without Jira set up, so a missing
+        // project is reported rather than fatal.
+        let config = Config::load(&repo.root).and_then(|c| c.jira_project().map(str::to_string));
+        print_dry_run(&file, config.as_deref().map_err(|e| e.to_string()));
+        return Ok(());
+    }
+
+    let config = Config::load(&repo.root)?;
+    let project = config.jira_project()?;
+    let report = run(project, &file, &JiraTracker::new(), prompter)?;
+    if !report.failed.is_empty() {
+        bail!("{} ticket(s) could not be created", report.failed.len());
+    }
+    Ok(())
+}
+
+/// Read and validate the tickets file. Every problem is printed with its
+/// line number before failing, so the file can be fixed in one pass.
+fn load(path: &Path) -> Result<TicketFile> {
+    let text = std::fs::read_to_string(path)
+        .with_context(|| format!("could not read {}", path.display()))?;
+    parse_and_validate(&text).map_err(|errors| {
+        for error in &errors {
+            eprintln!("{}:{}: {}", path.display(), error.line, error.message);
+        }
+        anyhow::anyhow!("{} problem(s) found in {}", errors.len(), path.display())
+    })
+}
+
+/// What `dev tickets` would create, without touching Jira. `project` is the
+/// configured project, or why there isn't one.
+fn print_dry_run(file: &TicketFile, project: Result<&str, String>) {
+    match project {
+        Ok(project) => println!("Project: {project}"),
+        Err(reason) => println!("Project: (not configured: {reason})"),
+    }
+    let mut count = 0;
+    for phase in &file.phases {
+        println!("\n{}", phase.name);
+        for ticket in &phase.tickets {
+            let new_ticket = new_ticket(ticket).expect("validated file");
+            print_ticket(ticket, &new_ticket);
+            count += 1;
+        }
+    }
+    println!("\n{count} ticket(s) would be created (dry run, nothing sent to Jira)");
 }
 
 /// Create the tickets in `file` (already validated) in `project`, under an
@@ -131,10 +189,7 @@ fn process(
     report: &mut Report,
 ) -> Result<bool> {
     let new_ticket = new_ticket(ticket)?;
-    println!(
-        "\nTask {} ({:?}): {}\n{}",
-        ticket.number, new_ticket.kind, ticket.summary, new_ticket.description
-    );
+    print_ticket(ticket, &new_ticket);
 
     // Something that already exists defaults to Skip, so the safe answer is
     // always the first one offered.
@@ -233,6 +288,13 @@ pub fn new_ticket(ticket: &Ticket) -> Result<NewTicket> {
         },
         assign_to_me: true,
     })
+}
+
+fn print_ticket(ticket: &Ticket, new_ticket: &NewTicket) {
+    println!(
+        "\nTask {} ({:?}): {}\n{}",
+        ticket.number, new_ticket.kind, ticket.summary, new_ticket.description
+    );
 }
 
 fn print_report(report: &Report) {
