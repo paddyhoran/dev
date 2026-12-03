@@ -29,6 +29,7 @@ Every command also has a single-letter alias, so `dev d` works the same as `dev 
 | `dev update` | `dev u`| Rebase a feature branch onto latest `main` |
 | `dev bump`   | `dev b`| Bump version, update changelog, tag, push  |
 | `dev done`   | `dev d`| Finish and remove a fully-merged feature   |
+| `dev tickets`| `dev t`| Create Jira tickets from a Markdown file   |
 
 ## 1 - Creating a new feature branch
 
@@ -182,3 +183,116 @@ a feature `dev` will:
    - removed the branch locally and in the remote
    - remove the git worktree
 
+
+## 7 - Creating Jira tickets
+
+`dev tickets <file>` (alias `dev t`) turns a Markdown file of tasks into Jira tickets under an
+epic, asking before it creates each one. Jira is driven through Atlassian's official CLI,
+[`acli`](https://developer.atlassian.com/cloud/acli/), so `dev` needs no Jira credentials of its
+own.
+
+### Setup
+
+1. Install and sign in to `acli` (it is only needed for a real run, not `--dry-run`):
+
+   ```
+   brew tap atlassian/homebrew-acli
+   brew install acli
+   acli jira auth login
+   ```
+
+2. Tell `dev` which Jira project to use in `.dev-config.toml`:
+
+   ```toml
+   [jira]
+   project = "PROJ"
+   ```
+
+   This is separate from `[ticket]`, which only templates the commit footer. `project` is only
+   required when you run `dev tickets` for real.
+
+### The tickets file
+
+```markdown
+# Tasks
+
+## Phase 1
+
+### Task 1: Tickets file cannot be parsed
+
+Commit-Type: feat
+Commit-Scope: tickets
+
+Why this matters and what done looks like. The body is free text and
+runs until the next `##` or `###` heading.
+
+### Task 2: Crash when saving an empty session
+
+Commit-Type: fix
+Commit-Scope: session
+
+Steps to reproduce, or why it matters.
+
+## Phase 2
+
+### Task 1: Numbering restarts in every phase
+
+Commit-Type: docs
+Commit-Scope: cli
+
+Another body.
+```
+
+The rules `dev tickets` enforces:
+
+ - A `# ` title and anything before the first `## ` are ignored.
+ - `## Phase N` starts a phase. Every task must sit inside one. Phases only group tasks in the
+   file; they are not sent to Jira.
+ - `### Task N: summary` starts a ticket, and the text after the colon is the Jira summary. Number
+   tasks sequentially from 1, restarting in each phase.
+ - Directly under the heading come the `Commit-Type:` and `Commit-Scope:` lines, one per line.
+   Both are required and no other keys are allowed.
+ - The body must not be empty. Don't use `##` or `###` headings inside it (headings inside fenced
+   code blocks are fine).
+ - Duplicate summaries are allowed.
+
+The whole file is checked before anything else happens. Every problem is listed as
+`file:line: message`, and nothing is created while any remain.
+
+### What gets created
+
+ - **Type:** `Commit-Type: fix` becomes a Bug. Everything else becomes a Task.
+ - **Description:** the body as plain text (Markdown is not rendered by Jira), followed by the
+   `Commit-Type` and `Commit-Scope` lines so they stay with the ticket.
+ - **Assignee:** you (`@me`), for tickets and for any epic `dev` creates.
+ - **Parent:** the epic chosen below.
+
+### Running it
+
+Check the file first. `--dry-run` validates it and prints every ticket as it would be created,
+without contacting Jira:
+
+```
+dev tickets tasks.md --dry-run
+```
+
+Then run it for real:
+
+```
+dev tickets tasks.md
+```
+
+`dev` will:
+ 1. Check that `acli` is installed and signed in.
+ 2. Show the 50 newest open epics in the project, with **Create new epic** first. A new epic only
+    needs a summary. Every ticket in the file goes under the one epic you pick.
+ 3. Go through the tickets in file order and ask **Create / Skip / Quit** for each.
+ 4. Print a summary of what was created (with links), skipped, already existed, failed, and not
+    reached.
+
+If a ticket fails to create, `dev` shows `acli`'s error and asks **Retry / Skip / Quit**. If any
+ticket ends up failed, the command exits non-zero after the summary.
+
+Re-running is safe. Tickets whose summary already exists under the chosen epic are marked as
+existing and default to **Skip**, so you can pick up a run that stopped part way. Choose
+**Create anyway** if you do want a duplicate.
