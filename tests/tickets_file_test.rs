@@ -1,4 +1,4 @@
-use dev::tickets_file::parse;
+use dev::tickets_file::{parse, parse_and_validate};
 
 fn example() -> String {
     let path = concat!(
@@ -10,7 +10,7 @@ fn example() -> String {
 
 #[test]
 fn example_file_parses_into_expected_phases() {
-    let file = parse(&example()).unwrap();
+    let file = parse(&example());
 
     assert!(file.unphased.is_empty());
     let shape: Vec<(&str, usize)> = file
@@ -42,7 +42,7 @@ fn example_file_parses_into_expected_phases() {
 
 #[test]
 fn example_file_first_ticket_is_read_correctly() {
-    let file = parse(&example()).unwrap();
+    let file = parse(&example());
     let ticket = &file.phases[0].tickets[0];
 
     assert_eq!(
@@ -57,9 +57,15 @@ fn example_file_first_ticket_is_read_correctly() {
 
 #[test]
 fn example_file_keeps_multiline_bodies_with_bullets() {
-    let file = parse(&example()).unwrap();
+    let file = parse(&example());
     let ticket = &file.phases[2].tickets[3];
 
     assert_eq!(ticket.summary, "Validation has gaps");
     assert!(ticket.body.contains("\n- `sub_state_allocation`"));
+}
+
+#[test]
+fn example_file_is_valid() {
+    let file = parse_and_validate(&example()).unwrap();
+    assert_eq!(file.phases.len(), 4);
 }
