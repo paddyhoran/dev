@@ -109,7 +109,7 @@ fn choose_epic(
         }
         None => {
             let summary = prompter.input("Epic summary")?;
-            let epic = tracker.create_epic(project, &summary)?;
+            let epic = tracker.create_epic(project, &summary, true)?;
             println!("Created epic {} {}", epic.key, epic.url);
             Ok((epic.key, HashMap::new()))
         }

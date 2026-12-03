@@ -86,7 +86,8 @@ fn creating_a_new_epic_uses_its_key_as_the_parent() {
     let calls = tracker.calls.borrow();
     assert!(calls.contains(&TrackerCall::CreateEpic {
         project: "PROJ".into(),
-        summary: "Brand new epic".into()
+        summary: "Brand new epic".into(),
+        assign_to_me: true
     }));
     // A brand new epic has no children to look up.
     assert!(

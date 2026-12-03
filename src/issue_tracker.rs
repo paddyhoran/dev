@@ -43,7 +43,10 @@ pub trait IssueTracker {
     /// The newest open epics in `project`, at most `limit`, newest first.
     fn list_open_epics(&self, project: &str, limit: usize) -> Result<Vec<Issue>>;
 
-    fn create_epic(&self, project: &str, summary: &str) -> Result<CreatedIssue>;
+    /// Create an epic in `project`, assigned to the current user when
+    /// `assign_to_me` is set.
+    fn create_epic(&self, project: &str, summary: &str, assign_to_me: bool)
+    -> Result<CreatedIssue>;
 
     /// The tickets already under `epic_key`.
     fn list_children(&self, epic_key: &str) -> Result<Vec<Issue>>;

@@ -209,6 +209,7 @@ pub enum TrackerCall {
     CreateEpic {
         project: String,
         summary: String,
+        assign_to_me: bool,
     },
     ListChildren {
         epic_key: String,
@@ -342,10 +343,16 @@ impl IssueTracker for FakeIssueTracker {
             .map_err(|message| anyhow::anyhow!("{message}"))
     }
 
-    fn create_epic(&self, project: &str, summary: &str) -> anyhow::Result<CreatedIssue> {
+    fn create_epic(
+        &self,
+        project: &str,
+        summary: &str,
+        assign_to_me: bool,
+    ) -> anyhow::Result<CreatedIssue> {
         self.calls.borrow_mut().push(TrackerCall::CreateEpic {
             project: project.to_string(),
             summary: summary.to_string(),
+            assign_to_me,
         });
         match self.epic_results.borrow_mut().pop_front() {
             Some(result) => result.map_err(|message| anyhow::anyhow!("{message}")),

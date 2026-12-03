@@ -32,7 +32,7 @@ fn records_every_call_in_order() {
 
     fake.preflight().unwrap();
     fake.list_open_epics("PROJ", 50).unwrap();
-    let epic = fake.create_epic("PROJ", "New epic").unwrap();
+    let epic = fake.create_epic("PROJ", "New epic", true).unwrap();
     fake.list_children(&epic.key).unwrap();
     fake.create_ticket("PROJ", &epic.key, &ticket("A")).unwrap();
 
@@ -46,7 +46,8 @@ fn records_every_call_in_order() {
             },
             TrackerCall::CreateEpic {
                 project: "PROJ".into(),
-                summary: "New epic".into()
+                summary: "New epic".into(),
+                assign_to_me: true
             },
             TrackerCall::ListChildren {
                 epic_key: "PROJ-1".into()
@@ -105,8 +106,8 @@ fn create_epic_can_be_scripted() {
     fake.script_create_epic(Err("no permission"));
     fake.script_create_epic(Ok(created("PROJ-7")));
 
-    assert!(fake.create_epic("PROJ", "E").is_err());
-    assert_eq!(fake.create_epic("PROJ", "E").unwrap().key, "PROJ-7");
+    assert!(fake.create_epic("PROJ", "E", true).is_err());
+    assert_eq!(fake.create_epic("PROJ", "E", true).unwrap().key, "PROJ-7");
 }
 
 #[test]
