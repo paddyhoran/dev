@@ -2,6 +2,7 @@
 // uses a subset of it, so dead_code would false-positive per binary.
 #![allow(dead_code)]
 
+use dev::issue_tracker::{CreatedIssue, Issue, IssueTracker, NewTicket};
 use dev::picker::Prompter;
 use std::cell::RefCell;
 use std::collections::VecDeque;
@@ -178,6 +179,189 @@ impl Prompter for ScriptedPrompter {
             .borrow_mut()
             .pop_front()
             .ok_or_else(|| anyhow::anyhow!("ScriptedPrompter: no scripted confirm() answer left"))
+    }
+}
+
+/// One call a `FakeIssueTracker` received, in the order it was made.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum TrackerCall {
+    Preflight,
+    ListOpenEpics {
+        project: String,
+        limit: usize,
+    },
+    CreateEpic {
+        project: String,
+        summary: String,
+    },
+    ListChildren {
+        epic_key: String,
+    },
+    CreateTicket {
+        project: String,
+        epic_key: String,
+        ticket: NewTicket,
+    },
+}
+
+/// An `IssueTracker` that never leaves the process. Every call is recorded in
+/// `calls`. Reads return what the test set up; `create_*` calls pop the next
+/// scripted result, and once the script runs out they succeed with
+/// sequential keys (`PROJ-1`, `PROJ-2`, ...), so tests only script the calls
+/// they care about.
+pub struct FakeIssueTracker {
+    pub calls: RefCell<Vec<TrackerCall>>,
+    preflight_error: RefCell<Option<String>>,
+    epics: RefCell<Result<Vec<Issue>, String>>,
+    children: RefCell<Result<Vec<Issue>, String>>,
+    epic_results: RefCell<VecDeque<Result<CreatedIssue, String>>>,
+    ticket_results: RefCell<VecDeque<Result<CreatedIssue, String>>>,
+    next_key: RefCell<u32>,
+}
+
+impl FakeIssueTracker {
+    pub fn new() -> Self {
+        Self {
+            calls: RefCell::new(Vec::new()),
+            preflight_error: RefCell::new(None),
+            epics: RefCell::new(Ok(Vec::new())),
+            children: RefCell::new(Ok(Vec::new())),
+            epic_results: RefCell::new(VecDeque::new()),
+            ticket_results: RefCell::new(VecDeque::new()),
+            next_key: RefCell::new(1),
+        }
+    }
+
+    pub fn failing_preflight(self, message: &str) -> Self {
+        *self.preflight_error.borrow_mut() = Some(message.to_string());
+        self
+    }
+
+    /// The open epics `list_open_epics` returns, as `(key, summary)` pairs.
+    pub fn with_epics(self, epics: &[(&str, &str)]) -> Self {
+        *self.epics.borrow_mut() = Ok(issues(epics));
+        self
+    }
+
+    /// The existing tickets `list_children` returns, as `(key, summary)` pairs.
+    pub fn with_children(self, children: &[(&str, &str)]) -> Self {
+        *self.children.borrow_mut() = Ok(issues(children));
+        self
+    }
+
+    pub fn failing_list_epics(self, message: &str) -> Self {
+        *self.epics.borrow_mut() = Err(message.to_string());
+        self
+    }
+
+    pub fn failing_list_children(self, message: &str) -> Self {
+        *self.children.borrow_mut() = Err(message.to_string());
+        self
+    }
+
+    /// Queue the result of the next unscripted `create_epic` call.
+    pub fn script_create_epic(&self, result: Result<CreatedIssue, &str>) {
+        self.epic_results
+            .borrow_mut()
+            .push_back(result.map_err(str::to_string));
+    }
+
+    /// Queue the result of the next unscripted `create_ticket` call.
+    pub fn script_create_ticket(&self, result: Result<CreatedIssue, &str>) {
+        self.ticket_results
+            .borrow_mut()
+            .push_back(result.map_err(str::to_string));
+    }
+
+    /// Just the `create_ticket` calls, in order.
+    pub fn created_tickets(&self) -> Vec<NewTicket> {
+        self.calls
+            .borrow()
+            .iter()
+            .filter_map(|call| match call {
+                TrackerCall::CreateTicket { ticket, .. } => Some(ticket.clone()),
+                _ => None,
+            })
+            .collect()
+    }
+
+    fn sequential(&self) -> CreatedIssue {
+        let mut next = self.next_key.borrow_mut();
+        let key = format!("PROJ-{next}");
+        *next += 1;
+        CreatedIssue {
+            url: format!("https://example.atlassian.net/browse/{key}"),
+            key,
+        }
+    }
+}
+
+fn issues(pairs: &[(&str, &str)]) -> Vec<Issue> {
+    pairs
+        .iter()
+        .map(|(key, summary)| Issue {
+            key: key.to_string(),
+            summary: summary.to_string(),
+        })
+        .collect()
+}
+
+impl IssueTracker for FakeIssueTracker {
+    fn preflight(&self) -> anyhow::Result<()> {
+        self.calls.borrow_mut().push(TrackerCall::Preflight);
+        match self.preflight_error.borrow().as_ref() {
+            Some(message) => Err(anyhow::anyhow!("{message}")),
+            None => Ok(()),
+        }
+    }
+
+    fn list_open_epics(&self, project: &str, limit: usize) -> anyhow::Result<Vec<Issue>> {
+        self.calls.borrow_mut().push(TrackerCall::ListOpenEpics {
+            project: project.to_string(),
+            limit,
+        });
+        self.epics
+            .borrow()
+            .clone()
+            .map_err(|message| anyhow::anyhow!("{message}"))
+    }
+
+    fn create_epic(&self, project: &str, summary: &str) -> anyhow::Result<CreatedIssue> {
+        self.calls.borrow_mut().push(TrackerCall::CreateEpic {
+            project: project.to_string(),
+            summary: summary.to_string(),
+        });
+        match self.epic_results.borrow_mut().pop_front() {
+            Some(result) => result.map_err(|message| anyhow::anyhow!("{message}")),
+            None => Ok(self.sequential()),
+        }
+    }
+
+    fn list_children(&self, epic_key: &str) -> anyhow::Result<Vec<Issue>> {
+        self.calls.borrow_mut().push(TrackerCall::ListChildren {
+            epic_key: epic_key.to_string(),
+        });
+        self.children
+            .borrow()
+            .clone()
+            .map_err(|message| anyhow::anyhow!("{message}"))
+    }
+
+    fn create_ticket(
+        &self,
+        project: &str,
+        epic_key: &str,
+        ticket: &NewTicket,
+    ) -> anyhow::Result<CreatedIssue> {
+        self.calls.borrow_mut().push(TrackerCall::CreateTicket {
+            project: project.to_string(),
+            epic_key: epic_key.to_string(),
+            ticket: ticket.clone(),
+        });
+        match self.ticket_results.borrow_mut().pop_front() {
+            Some(result) => result.map_err(|message| anyhow::anyhow!("{message}")),
+            None => Ok(self.sequential()),
+        }
     }
 }
 
