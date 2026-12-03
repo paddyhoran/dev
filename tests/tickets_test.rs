@@ -1,0 +1,286 @@
+mod common;
+
+use common::{FakeIssueTracker, ScriptedPrompter, TrackerCall};
+use dev::commands::tickets::{self, Report};
+use dev::issue_tracker::{CreatedIssue, IssueKind};
+use dev::tickets_file::{TicketFile, parse_and_validate};
+
+/// A valid one-phase file with a ticket per `(summary, commit_type)`.
+fn file(tickets: &[(&str, &str)]) -> TicketFile {
+    let mut text = String::from("# Tickets\n\n## Phase 1\n");
+    for (index, (summary, commit_type)) in tickets.iter().enumerate() {
+        text.push_str(&format!(
+            "\n### Task {}: {summary}\n\nCommit-Type: {commit_type}\nCommit-Scope: cli\n\nBody of {summary}.\n",
+            index + 1
+        ));
+    }
+    parse_and_validate(&text).expect("valid test file")
+}
+
+fn run(
+    file: &TicketFile,
+    tracker: &FakeIssueTracker,
+    prompter: &ScriptedPrompter,
+) -> anyhow::Result<Report> {
+    tickets::run("PROJ", file, tracker, prompter)
+}
+
+fn texts(items: &[String]) -> Vec<&str> {
+    items.iter().map(String::as_str).collect()
+}
+
+#[test]
+fn selecting_an_existing_epic_creates_tickets_under_it() {
+    let tracker = FakeIssueTracker::new().with_epics(&[("PROJ-2", "Newer"), ("PROJ-1", "Older")]);
+    let prompter = ScriptedPrompter::new(None, &["PROJ-1  Older", "Create", "Create"]);
+
+    let report = run(&file(&[("A", "feat"), ("B", "feat")]), &tracker, &prompter).unwrap();
+
+    let (label, options) = prompter.seen.borrow()[0].clone();
+    assert_eq!(label, "Epic to create tickets under");
+    assert_eq!(
+        texts(&options),
+        ["➕ Create new epic", "PROJ-2  Newer", "PROJ-1  Older"]
+    );
+    let calls = tracker.calls.borrow();
+    assert_eq!(calls[0], TrackerCall::Preflight);
+    assert_eq!(
+        calls[1],
+        TrackerCall::ListOpenEpics {
+            project: "PROJ".into(),
+            limit: 50
+        }
+    );
+    assert_eq!(
+        calls[2],
+        TrackerCall::ListChildren {
+            epic_key: "PROJ-1".into()
+        }
+    );
+    assert!(
+        !calls
+            .iter()
+            .any(|c| matches!(c, TrackerCall::CreateEpic { .. }))
+    );
+    assert_eq!(report.epic_key, "PROJ-1");
+    assert_eq!(report.created.len(), 2);
+    for call in calls.iter().skip(3) {
+        let TrackerCall::CreateTicket {
+            project, epic_key, ..
+        } = call
+        else {
+            panic!("unexpected call {call:?}");
+        };
+        assert_eq!((project.as_str(), epic_key.as_str()), ("PROJ", "PROJ-1"));
+    }
+}
+
+#[test]
+fn creating_a_new_epic_uses_its_key_as_the_parent() {
+    let tracker = FakeIssueTracker::new().with_epics(&[("PROJ-2", "Newer")]);
+    let prompter = ScriptedPrompter::new(None, &["➕ Create new epic", "Create"])
+        .with_inputs(&["Brand new epic"]);
+
+    let report = run(&file(&[("A", "feat")]), &tracker, &prompter).unwrap();
+
+    let calls = tracker.calls.borrow();
+    assert!(calls.contains(&TrackerCall::CreateEpic {
+        project: "PROJ".into(),
+        summary: "Brand new epic".into()
+    }));
+    // A brand new epic has no children to look up.
+    assert!(
+        !calls
+            .iter()
+            .any(|c| matches!(c, TrackerCall::ListChildren { .. }))
+    );
+    assert_eq!(report.epic_key, "PROJ-1");
+    assert!(matches!(
+        calls.last().unwrap(),
+        TrackerCall::CreateTicket { epic_key, .. } if epic_key == "PROJ-1"
+    ));
+}
+
+#[test]
+fn a_project_with_no_open_epics_goes_straight_to_creating_one() {
+    let tracker = FakeIssueTracker::new();
+    let prompter = ScriptedPrompter::new(None, &["Create"]).with_inputs(&["First epic"]);
+
+    run(&file(&[("A", "feat")]), &tracker, &prompter).unwrap();
+
+    // The only select() is the ticket approval; no epic picker was shown.
+    assert_eq!(prompter.seen.borrow().len(), 1);
+    assert!(
+        tracker.calls.borrow().iter().any(
+            |c| matches!(c, TrackerCall::CreateEpic { summary, .. } if summary == "First epic")
+        )
+    );
+}
+
+#[test]
+fn tickets_are_offered_in_order_and_quit_stops_the_run() {
+    let tracker = FakeIssueTracker::new();
+    let prompter = ScriptedPrompter::new(None, &["Create", "Skip", "Quit"]).with_inputs(&["Epic"]);
+
+    let report = run(
+        &file(&[("A", "feat"), ("B", "feat"), ("C", "feat"), ("D", "feat")]),
+        &tracker,
+        &prompter,
+    )
+    .unwrap();
+
+    let offered: Vec<String> = prompter
+        .seen
+        .borrow()
+        .iter()
+        .map(|(l, _)| l.clone())
+        .collect();
+    assert_eq!(offered, ["A?", "B?", "C?"]);
+    assert_eq!(
+        prompter.seen.borrow()[0].1,
+        ["Create", "Skip", "Quit"].map(String::from)
+    );
+    assert_eq!(report.created.len(), 1);
+    assert_eq!(report.created[0].0, "A");
+    assert_eq!(report.skipped, ["B"]);
+    assert_eq!(report.not_reached, ["C", "D"]);
+    assert_eq!(tracker.created_tickets().len(), 1);
+}
+
+#[test]
+fn ticket_fields_are_mapped_for_the_tracker() {
+    let tracker = FakeIssueTracker::new();
+    let prompter = ScriptedPrompter::new(None, &["Create", "Create"]).with_inputs(&["Epic"]);
+
+    run(
+        &file(&[("Crash on save", "fix"), ("Add export", "feat")]),
+        &tracker,
+        &prompter,
+    )
+    .unwrap();
+
+    let created = tracker.created_tickets();
+    assert_eq!(created[0].summary, "Crash on save");
+    assert_eq!(created[0].kind, IssueKind::Bug);
+    assert_eq!(created[1].kind, IssueKind::Task);
+    assert!(created.iter().all(|t| t.assign_to_me));
+    assert_eq!(
+        created[0].description,
+        "Body of Crash on save.\n\nCommit-Type: fix\nCommit-Scope: cli"
+    );
+}
+
+#[test]
+fn tickets_already_under_the_epic_default_to_skip() {
+    let tracker = FakeIssueTracker::new()
+        .with_epics(&[("PROJ-1", "Epic")])
+        .with_children(&[("PROJ-9", "B")]);
+    let prompter =
+        ScriptedPrompter::new(None, &["PROJ-1  Epic", "Create", "Skip", "Create anyway"]);
+
+    let report = run(
+        &file(&[("A", "feat"), ("B", "feat"), ("B", "feat")]),
+        &tracker,
+        &prompter,
+    )
+    .unwrap();
+
+    let seen = prompter.seen.borrow();
+    assert_eq!(texts(&seen[1].1), ["Create", "Skip", "Quit"]);
+    // The first B matches the existing child, so Skip is offered first.
+    assert_eq!(texts(&seen[2].1), ["Skip", "Create anyway", "Quit"]);
+    // Only one B exists, so the repeated B in the file is not flagged.
+    assert_eq!(texts(&seen[3].1), ["Create", "Skip", "Quit"]);
+    assert_eq!(report.existing, [("B".to_string(), "PROJ-9".to_string())]);
+    assert_eq!(
+        report
+            .created
+            .iter()
+            .map(|(s, _)| s.as_str())
+            .collect::<Vec<_>>(),
+        ["A", "B"]
+    );
+}
+
+#[test]
+fn create_anyway_creates_a_ticket_that_already_exists() {
+    let tracker = FakeIssueTracker::new()
+        .with_epics(&[("PROJ-1", "Epic")])
+        .with_children(&[("PROJ-9", "A")]);
+    let prompter = ScriptedPrompter::new(None, &["PROJ-1  Epic", "Create anyway"]);
+
+    let report = run(&file(&[("A", "feat")]), &tracker, &prompter).unwrap();
+
+    assert_eq!(report.created.len(), 1);
+    assert!(report.existing.is_empty());
+}
+
+#[test]
+fn a_failed_create_can_be_retried() {
+    let tracker = FakeIssueTracker::new();
+    tracker.script_create_ticket(Err("rate limited"));
+    let prompter = ScriptedPrompter::new(None, &["Create", "Retry"]).with_inputs(&["Epic"]);
+
+    let report = run(&file(&[("A", "feat")]), &tracker, &prompter).unwrap();
+
+    assert_eq!(tracker.created_tickets().len(), 2);
+    assert_eq!(report.created.len(), 1);
+    assert!(report.failed.is_empty());
+}
+
+#[test]
+fn a_failed_create_can_be_skipped_and_the_run_continues() {
+    let tracker = FakeIssueTracker::new();
+    tracker.script_create_ticket(Err("bad field"));
+    let prompter =
+        ScriptedPrompter::new(None, &["Create", "Skip", "Create"]).with_inputs(&["Epic"]);
+
+    let report = run(&file(&[("A", "feat"), ("B", "feat")]), &tracker, &prompter).unwrap();
+
+    assert_eq!(
+        texts(&prompter.seen.borrow()[1].1),
+        ["Retry", "Skip", "Quit"]
+    );
+    assert_eq!(report.failed, [("A".to_string(), "bad field".to_string())]);
+    assert_eq!(report.created.len(), 1);
+    assert_eq!(report.created[0].0, "B");
+}
+
+#[test]
+fn quitting_after_a_failure_stops_the_run() {
+    let tracker = FakeIssueTracker::new();
+    tracker.script_create_ticket(Err("down"));
+    let prompter = ScriptedPrompter::new(None, &["Create", "Quit"]).with_inputs(&["Epic"]);
+
+    let report = run(&file(&[("A", "feat"), ("B", "feat")]), &tracker, &prompter).unwrap();
+
+    assert_eq!(report.failed.len(), 1);
+    assert_eq!(report.not_reached, ["B"]);
+    assert_eq!(tracker.created_tickets().len(), 1);
+}
+
+#[test]
+fn a_failing_preflight_stops_before_anything_else() {
+    let tracker = FakeIssueTracker::new().failing_preflight("run `acli jira auth login`");
+    let prompter = ScriptedPrompter::new(None, &[]);
+
+    let err = run(&file(&[("A", "feat")]), &tracker, &prompter).unwrap_err();
+
+    assert!(err.to_string().contains("auth login"));
+    assert_eq!(*tracker.calls.borrow(), [TrackerCall::Preflight]);
+}
+
+#[test]
+fn created_issues_are_reported_with_their_keys() {
+    let tracker = FakeIssueTracker::new();
+    tracker.script_create_epic(Ok(CreatedIssue {
+        key: "PROJ-50".into(),
+        url: "https://example.atlassian.net/browse/PROJ-50".into(),
+    }));
+    let prompter = ScriptedPrompter::new(None, &["Create"]).with_inputs(&["Epic"]);
+
+    let report = run(&file(&[("A", "feat")]), &tracker, &prompter).unwrap();
+
+    assert_eq!(report.epic_key, "PROJ-50");
+    assert_eq!(report.created[0].1.key, "PROJ-1");
+}

@@ -109,6 +109,7 @@ impl Fixture {
 pub struct ScriptedPrompter {
     issue_number: Option<u64>,
     selections: RefCell<VecDeque<String>>,
+    inputs: RefCell<VecDeque<String>>,
     select_many_answers: RefCell<VecDeque<Vec<usize>>>,
     confirm_answers: RefCell<VecDeque<bool>>,
     /// `(label, options)` for every `select()` call, in order — lets tests
@@ -125,11 +126,18 @@ impl ScriptedPrompter {
         Self {
             issue_number,
             selections: RefCell::new(selections.iter().map(|s| s.to_string()).collect()),
+            inputs: RefCell::new(VecDeque::new()),
             select_many_answers: RefCell::new(VecDeque::new()),
             confirm_answers: RefCell::new(VecDeque::new()),
             seen: RefCell::new(Vec::new()),
             seen_many: RefCell::new(Vec::new()),
         }
+    }
+
+    /// Queue canned answers for `input()` calls.
+    pub fn with_inputs(self, inputs: &[&str]) -> Self {
+        *self.inputs.borrow_mut() = inputs.iter().map(|s| s.to_string()).collect();
+        self
     }
 
     /// For `dev sync`-style flows: one entry in `select_many_answers` per
@@ -139,6 +147,7 @@ impl ScriptedPrompter {
         Self {
             issue_number: None,
             selections: RefCell::new(VecDeque::new()),
+            inputs: RefCell::new(VecDeque::new()),
             select_many_answers: RefCell::new(select_many_answers.into()),
             confirm_answers: RefCell::new(confirm_answers.into()),
             seen: RefCell::new(Vec::new()),
@@ -172,6 +181,13 @@ impl Prompter for ScriptedPrompter {
             .ok_or_else(|| {
                 anyhow::anyhow!("ScriptedPrompter: no scripted select_many() answer left")
             })
+    }
+
+    fn input(&self, _label: &str) -> anyhow::Result<String> {
+        self.inputs
+            .borrow_mut()
+            .pop_front()
+            .ok_or_else(|| anyhow::anyhow!("ScriptedPrompter: no scripted input() answer left"))
     }
 
     fn confirm(&self, _message: &str) -> anyhow::Result<bool> {

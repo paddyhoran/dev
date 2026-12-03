@@ -19,6 +19,9 @@ pub trait Prompter {
     /// treat it that way rather than as an error.
     fn select_many(&self, label: &str, options: &[String]) -> Result<Vec<usize>>;
 
+    /// Free text under `label`. Never blank.
+    fn input(&self, label: &str) -> Result<String>;
+
     /// A yes/no question, e.g. "run `dev bump` now?".
     fn confirm(&self, message: &str) -> Result<bool>;
 }
@@ -50,6 +53,20 @@ impl Prompter for DialoguerPrompter {
             .with_prompt(label)
             .items(options)
             .interact()?)
+    }
+
+    fn input(&self, label: &str) -> Result<String> {
+        let answer: String = Input::new()
+            .with_prompt(label)
+            .validate_with(|input: &String| {
+                if input.trim().is_empty() {
+                    Err("must not be blank")
+                } else {
+                    Ok(())
+                }
+            })
+            .interact_text()?;
+        Ok(answer.trim().to_string())
     }
 
     fn confirm(&self, message: &str) -> Result<bool> {
