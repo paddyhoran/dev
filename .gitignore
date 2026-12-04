@@ -9,3 +9,6 @@ target
 
 /.idea
 /temp
+
+# macOS
+.DS_Store
