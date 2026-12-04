@@ -24,7 +24,7 @@ pub fn run_with_editor(repo: &Repo, prompter: &dyn Prompter, editor_bin: &str) -
         .into());
     }
 
-    let features = worktree::list_features(&repo.git, &repo.root)?;
+    let features = worktree::list_features(&repo.git)?;
     if features.is_empty() {
         println!("dev done: no feature branches");
         return Ok(());

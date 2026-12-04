@@ -37,7 +37,9 @@ The command `dev new <name>` will:
 
 1. Fetch the latest `main`.
 2. Create a new branch `<name>` off `origin/main`.
-3. Create a new worktree for it at `.worktrees/<name>`.
+3. Create a new worktree for it in a folder named `<name>` beside the main checkout. With the
+   repo cloned to `~/projects/foo/main`, `dev new bar` creates `~/projects/foo/bar`. A `/` in the
+   branch name becomes `-` in the folder name, so `feat/login` goes in `feat-login`.
 4. Print the path so you can `cd` into it.
 
 You now have an isolated working directory and branch. Nothing here affects `main` or any
@@ -111,15 +113,12 @@ again or give up — giving up aborts the cherry-pick and stops `sync` for this 
 (anything already synced before that point stays synced; you're still asked about
 `dev bump` if so).
 
-### Setup requirement: gitignore `.worktrees/`
+### Folder layout
 
-Any project using `dev` **must** add `/.worktrees/` to its `.gitignore`. If it isn't
-ignored, `git status` reports it as untracked the moment any feature branch exists, which
-breaks `dev bump` outright — Cocogitto has its own untracked-files check that `dev` can't
-work around (the obvious-looking fix, `--skip-untracked`, actually makes it worse: cog
-tries to include the directory and crashes trying to add a nested worktree as a regular
-path). `dev commit`'s and `dev bump`'s own checks tolerate `.worktrees/` regardless, but
-Cocogitto doesn't, so the gitignore entry is required, not just tidy.
+Keep each project's main checkout in its own dedicated folder, for example
+`~/projects/foo/main`, because `dev new` puts every feature worktree beside it. Any linked git
+worktree counts as a feature branch for `dev sync` and `dev done`, wherever it lives. Because the
+worktrees are outside the repository, there is nothing to add to `.gitignore`.
 
 ## 4 - Updating feature branches
 

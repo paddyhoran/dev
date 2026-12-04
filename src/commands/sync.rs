@@ -82,7 +82,7 @@ pub fn run_with_editor(repo: &Repo, prompter: &dyn Prompter, editor_bin: &str) -
 /// `git::cherry` for why that's the right comparison.
 pub(super) fn next_candidates(repo: &Repo) -> Result<Vec<Candidate>> {
     let main = repo.main_branch()?;
-    let features = worktree::list_features(&repo.git, &repo.root)?;
+    let features = worktree::list_features(&repo.git)?;
 
     let mut candidates = Vec::new();
     for feature in features {

@@ -31,11 +31,7 @@ impl Fixture {
         run_git(&work, &["config", "user.email", "test@example.com"]);
         run_git(&work, &["config", "user.name", "Test"]);
         std::fs::write(work.join("README.md"), "test repo\n").expect("write README");
-        // Any real project using `dev` needs this — `.worktrees/` must be
-        // gitignored so it's never untracked (see `dev::cog::bump_auto`'s
-        // doc comment for what goes wrong otherwise).
-        std::fs::write(work.join(".gitignore"), "/.worktrees/\n").expect("write .gitignore");
-        run_git(&work, &["add", "README.md", ".gitignore"]);
+        run_git(&work, &["add", "README.md"]);
         run_git(&work, &["commit", "-m", "chore: initial commit"]);
         run_git(&work, &["push", "-u", "origin", "main"]);
 
@@ -69,16 +65,16 @@ impl Fixture {
         run_git(&self.work, args);
     }
 
-    /// Same, but in an arbitrary directory (e.g. a feature worktree under
-    /// `.worktrees/`) rather than the main working repo.
+    /// Same, but in an arbitrary directory (e.g. a feature worktree beside
+    /// the main checkout) rather than the main working repo.
     pub fn git_in(&self, cwd: &Path, args: &[&str]) {
         run_git(cwd, args);
     }
 
-    /// Create a feature worktree at `.worktrees/<name>` off the current
+    /// Create a feature worktree beside the main checkout, at `<name>`, off the current
     /// `main`, mirroring what `dev new` does, and return its path.
     pub fn add_feature_worktree(&self, name: &str) -> PathBuf {
-        let path = self.work.join(".worktrees").join(name);
+        let path = self.work.parent().expect("work has a parent").join(name);
         run_git(
             &self.work,
             &["worktree", "add", "-b", name, path_str(&path)],
