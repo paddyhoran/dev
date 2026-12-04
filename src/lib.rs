@@ -10,6 +10,7 @@ pub mod herdr;
 pub mod issue_tracker;
 pub mod jira;
 pub mod picker;
+pub mod rex;
 pub mod tickets_file;
 pub mod version_file;
 

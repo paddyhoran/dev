@@ -42,6 +42,11 @@ The command `dev new <name>` will:
    branch name becomes `-` in the folder name, so `feat/login` goes in `feat-login`.
 4. Print the path so you can `cd` into it.
 
+If you run `dev new` from a [Rex](https://www.superlogical.com/rex) terminal (the `rex` CLI must be on
+your `PATH`), it also creates a Rex session named `<name>` whose terminal starts in the new
+worktree, and switches the Rex app(s) showing your current session over to it. Rex problems only
+produce a warning; the worktree is already created by then.
+
 You now have an isolated working directory and branch. Nothing here affects `main` or any
 other feature until you explicitly merge it back.
 

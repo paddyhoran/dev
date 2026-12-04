@@ -51,6 +51,8 @@ impl Fixture {
             // Keep tests from creating real workspaces if `cargo test` is
             // itself run inside a herdr pane.
             .env_remove("HERDR_ENV")
+            // Same for Rex: never create real sessions from `cargo test`.
+            .env_remove("REX_BLOCK")
             .output()
             .expect("run dev binary")
     }
