@@ -40,7 +40,7 @@ The command `dev new <name>` will:
 3. Create a new worktree for it in a folder named `<name>` beside the main checkout. With the
    repo cloned to `~/projects/foo/main`, `dev new bar` creates `~/projects/foo/bar`. A `/` in the
    branch name becomes `-` in the folder name, so `feat/login` goes in `feat-login`.
-4. Print the path so you can `cd` into it.
+4. Print the path of the new worktree. `dev` never changes your shell's directory.
 
 If you run `dev new` from a [Rex](https://www.superlogical.com/rex) terminal (the `rex` CLI must be on
 your `PATH`), it also creates a Rex session named `<name>` whose terminal starts in the new
