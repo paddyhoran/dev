@@ -6,7 +6,7 @@ use std::io::Write;
 use std::process::Command;
 
 /// `IssueTracker` backed by Atlassian's official CLI, `acli`. Shells out the
-/// way `herdr` and `cog` are driven, so there is no Jira client library and
+/// way `rex` and `cog` are driven, so there is no Jira client library and
 /// `acli` keeps owning authentication.
 pub struct JiraTracker {
     binary: String,

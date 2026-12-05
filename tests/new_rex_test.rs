@@ -53,7 +53,6 @@ fn dev_new(fx: &Fixture, name: &str, path: &str, rex_block: Option<&str>) -> Out
         .args(["new", name])
         .current_dir(&fx.work)
         .env("PATH", path)
-        .env_remove("HERDR_ENV")
         .env_remove("REX_BLOCK");
     if let Some(block) = rex_block {
         command.env("REX_BLOCK", block);

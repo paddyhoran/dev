@@ -6,7 +6,6 @@ pub mod config;
 pub mod editor;
 pub mod error;
 pub mod git;
-pub mod herdr;
 pub mod issue_tracker;
 pub mod jira;
 pub mod picker;

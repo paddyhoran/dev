@@ -1,5 +1,4 @@
 use crate::git::{Repo, worktree};
-use crate::herdr;
 use crate::rex;
 use anyhow::{Context, Result, bail};
 use std::path::{Path, PathBuf};
@@ -7,7 +6,6 @@ use std::path::{Path, PathBuf};
 pub fn run(repo: &Repo, name: &str) -> Result<()> {
     let worktree_path = create_worktree(repo, name)?;
     println!("{}", worktree_path.display());
-    herdr::open_workspace(name, &worktree_path);
     rex::open_session(name, &worktree_path);
     Ok(())
 }

@@ -179,13 +179,15 @@ could also match a pinned dependency's version elsewhere in the same file.
 ## 6 - Finishing a feature branch
 
 When a feature is fully synced into `main` and you're ready to wrap it up, run `dev done`
-(alias `dev d`). A picker will be displayed showing all current features. When you select
-a feature `dev` will:
+(alias `dev d`). It must be run from `main`, and not from the feature's own Rex session. A picker
+will be displayed showing all current features. When you select a feature `dev` will:
  - run a version of `sync` repeatedly that focuses on the feature branch only
- - once all changes are added `main`:
-   - `cd` back to the main folder
-   - removed the branch locally and in the remote
+ - once all changes are added to `main`:
    - remove the git worktree
+   - remove the branch locally and in the remote
+ - ask whether to run `dev bump` (a Yes/No picker, Yes by default)
+ - last of all, if you are in Rex and a session named after the feature exists, ask whether to
+   close it (a Yes/No picker, Yes by default)
 
 
 ## 7 - Creating Jira tickets

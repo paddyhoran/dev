@@ -21,7 +21,6 @@ fn dev_without_acli(fx: &Fixture, args: &[&str]) -> Output {
         .args(args)
         .current_dir(&fx.work)
         .env("PATH", "/usr/bin:/bin")
-        .env_remove("HERDR_ENV")
         .output()
         .expect("run dev binary")
 }

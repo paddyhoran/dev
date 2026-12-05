@@ -3,19 +3,24 @@ use crate::editor;
 use crate::error::DevError;
 use crate::git::conflict::Resolution;
 use crate::git::{Repo, cherry, worktree};
-use crate::herdr;
 use crate::picker::Prompter;
+use crate::rex::{self, Sessions};
 use anyhow::{Result, bail};
 use std::collections::HashSet;
 
 pub fn run(repo: &Repo, prompter: &dyn Prompter) -> Result<()> {
     let editor_bin = editor::resolve_editor()?;
-    run_with_editor(repo, prompter, &editor_bin)
+    run_with_editor(repo, prompter, &editor_bin, &rex::RexCli)
 }
 
 /// Same `run` / `run_with_editor` split as `sync` — see
 /// `commands::commit::run_with_editor` for why.
-pub fn run_with_editor(repo: &Repo, prompter: &dyn Prompter, editor_bin: &str) -> Result<()> {
+pub fn run_with_editor(
+    repo: &Repo,
+    prompter: &dyn Prompter,
+    editor_bin: &str,
+    rex: &dyn Sessions,
+) -> Result<()> {
     if !repo.is_main_worktree()? || !repo.is_on_main()? {
         return Err(DevError::NotOnMainBranch {
             command: "done",
@@ -35,6 +40,15 @@ pub fn run_with_editor(repo: &Repo, prompter: &dyn Prompter, editor_bin: &str) -
     let Some(feature) = features.into_iter().find(|f| f.branch == chosen) else {
         bail!("`{chosen}` is not a feature branch");
     };
+
+    // Finishing a feature ends its Rex session, which would take `dev` down
+    // with it if that is where it is running.
+    if rex.current_label()?.as_deref() == Some(feature.branch.as_str()) {
+        bail!(
+            "`dev done` can't be run from the Rex session `{}` it is finishing; run it from your main session",
+            feature.branch
+        );
+    }
 
     repo.git.run(&["fetch", "--all"])?;
     let main = repo.main_branch()?;
@@ -72,10 +86,6 @@ pub fn run_with_editor(repo: &Repo, prompter: &dyn Prompter, editor_bin: &str) -
         }
     }
 
-    // Close the herdr workspace first so nothing is sitting in the worktree
-    // when it's removed.
-    herdr::close_workspace(&feature.branch);
-
     let path = feature.path.to_string_lossy();
     repo.git.run(&["worktree", "remove", &path])?;
     // `-D`, not `-d`: cherry-picks get new SHAs, so git's ancestry-based
@@ -94,8 +104,27 @@ pub fn run_with_editor(repo: &Repo, prompter: &dyn Prompter, editor_bin: &str) -
     }
 
     println!("dev done: `{}` finished and removed", feature.branch);
-    println!("{}", repo.root.display());
+
+    if ask_yes_no(prompter, "Run `dev bump` now?")? {
+        super::bump::run(repo)?;
+    }
+
+    // The very last step, once everything above has succeeded.
+    if let Some(session_id) = rex.find(&feature.branch)?
+        && ask_yes_no(
+            prompter,
+            &format!("Close Rex session `{}`?", feature.branch),
+        )?
+    {
+        rex.kill(&session_id)?;
+    }
     Ok(())
+}
+
+/// A Yes/No picker with Yes preselected.
+fn ask_yes_no(prompter: &dyn Prompter, label: &str) -> Result<bool> {
+    let options = ["Yes".to_string(), "No".to_string()];
+    Ok(prompter.select(label, &options)? == "Yes")
 }
 
 fn candidate_label(c: &Candidate) -> String {

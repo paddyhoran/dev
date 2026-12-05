@@ -1,13 +1,13 @@
+use anyhow::{Context, Result, bail};
 use serde_json::Value;
 use std::path::Path;
 use std::process::{Command, Output};
 
 /// If running inside a Rex terminal (`REX_BLOCK` is set), create a Rex
 /// session called `label` whose terminal starts in `cwd`, and switch the
-/// Rex app(s) showing this session over to it. Strictly best-effort, like
-/// `herdr::open_workspace`: the worktree already exists by now, so a Rex
-/// failure is a warning on stderr, never an error — and stdout stays just the
-/// worktree path.
+/// Rex app(s) showing this session over to it. Strictly best-effort: the
+/// worktree already exists by now, so a Rex failure is a warning on stderr,
+/// never an error — and stdout stays just the worktree path.
 pub fn open_session(label: &str, cwd: &Path) {
     let Ok(origin) = std::env::var("REX_BLOCK") else {
         return;
@@ -59,6 +59,68 @@ pub fn open_session(label: &str, cwd: &Path) {
     }
 }
 
+/// The Rex operations `dev done` needs, behind a trait so tests can supply a
+/// scripted stand-in instead of driving a real Rex server.
+pub trait Sessions {
+    /// Label of the session `dev` is running in; `None` outside Rex.
+    fn current_label(&self) -> Result<Option<String>>;
+
+    /// ID of the session labelled `label`, if there is one.
+    fn find(&self, label: &str) -> Result<Option<String>>;
+
+    /// End the session with this ID and everything running in it.
+    fn kill(&self, session_id: &str) -> Result<()>;
+}
+
+/// Sessions on the real server, via the `rex` CLI. Outside a Rex terminal
+/// (`REX_BLOCK` unset) it behaves as if there were no sessions at all.
+pub struct RexCli;
+
+impl Sessions for RexCli {
+    fn current_label(&self) -> Result<Option<String>> {
+        if std::env::var("REX_BLOCK").is_err() {
+            return Ok(None);
+        }
+        let json = rex_stdout(&["session", "inspect", "--json"])?;
+        let value: Value =
+            serde_json::from_str(&json).context("could not read `rex session inspect`")?;
+        Ok(value["label"].as_str().map(str::to_string))
+    }
+
+    fn find(&self, label: &str) -> Result<Option<String>> {
+        if std::env::var("REX_BLOCK").is_err() {
+            return Ok(None);
+        }
+        let json = rex_stdout(&["ls", "--json"])?;
+        Ok(parse_session_ids(&json, label)?.into_iter().next())
+    }
+
+    fn kill(&self, session_id: &str) -> Result<()> {
+        rex_stdout(&["kill", session_id]).map(|_| ())
+    }
+}
+
+/// Stdout of a `rex` call that must succeed, with Rex's own message as the error.
+fn rex_stdout(args: &[&str]) -> Result<String> {
+    let out = run(args).context("could not run rex")?;
+    if !out.status.success() {
+        bail!("`rex {}` failed: {}", args[0], error_text(&out));
+    }
+    Ok(String::from_utf8_lossy(&out.stdout).into_owned())
+}
+
+/// IDs of the sessions labelled `label` in `rex ls --json`.
+fn parse_session_ids(json: &str, label: &str) -> Result<Vec<String>> {
+    let value: Value = serde_json::from_str(json).context("could not read `rex ls`")?;
+    Ok(value["sessions"]
+        .as_array()
+        .into_iter()
+        .flatten()
+        .filter(|s| s["label"].as_str() == Some(label))
+        .filter_map(|s| s["session_id"].as_str().map(str::to_string))
+        .collect())
+}
+
 fn run(args: &[&str]) -> std::io::Result<Output> {
     Command::new("rex").args(args).output()
 }
@@ -103,6 +165,16 @@ mod tests {
     fn output_without_a_session_id_is_rejected() {
         assert_eq!(parse_session_id(r#"{"ok": true}"#), None);
         assert_eq!(parse_session_id("not json"), None);
+    }
+
+    #[test]
+    fn sessions_are_found_by_label() {
+        let json = r#"{"sessions": [
+            {"session_id": "session:1", "label": "Home"},
+            {"session_id": "session:2", "label": "feat"}]}"#;
+        assert_eq!(parse_session_ids(json, "feat").unwrap(), ["session:2"]);
+        assert!(parse_session_ids(json, "nope").unwrap().is_empty());
+        assert!(parse_session_ids("not json", "feat").is_err());
     }
 
     #[test]
