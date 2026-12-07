@@ -195,6 +195,17 @@ pub fn validate(file: &TicketFile) -> Vec<ParseError> {
     }
 
     for phase in &file.phases {
+        // `## Task 1: ...` is a task written one heading level too high, so
+        // it parses as an empty phase. Say so rather than silently skipping it.
+        if parse_task_heading(&phase.name).is_some() {
+            errors.push(ParseError {
+                line: phase.line,
+                message: format!(
+                    "`## {}` looks like a task; tasks use `### Task N: <summary>` under a `## Phase` heading",
+                    phase.name
+                ),
+            });
+        }
         for (index, ticket) in phase.tickets.iter().enumerate() {
             let expected = index as u32 + 1;
             if ticket.number != expected {
@@ -208,6 +219,16 @@ pub fn validate(file: &TicketFile) -> Vec<ParseError> {
             }
             check_ticket(ticket, &mut errors);
         }
+    }
+
+    let task_count =
+        file.unphased.len() + file.phases.iter().map(|p| p.tickets.len()).sum::<usize>();
+    if task_count == 0 && file.malformed.is_empty() {
+        errors.push(ParseError {
+            line: 1,
+            message: "no tasks found; expected `### Task N: <summary>` under `## Phase` headings"
+                .to_string(),
+        });
     }
 
     errors.sort_by_key(|e| e.line);
@@ -491,5 +512,41 @@ mod tests {
         let errors = parse_and_validate(text).unwrap_err();
         let lines: Vec<usize> = errors.iter().map(|e| e.line).collect();
         assert_eq!(lines, [1, 10, 14, 14, 14], "{errors:?}");
+    }
+
+    #[test]
+    fn a_task_written_as_a_phase_heading_is_an_error_not_silently_skipped() {
+        let text = "# Follow Ups\n\n## Phase 1\n\n## Task 1: Broken\n\nCommit-Type: fix\nCommit-Scope: cli\n\nbody\n";
+        let found = errors(text);
+        assert!(
+            found
+                .iter()
+                .any(|(line, m)| *line == 5 && m.contains("looks like a task")),
+            "{found:?}"
+        );
+        assert!(
+            found.iter().any(|(_, m)| m.contains("no tasks found")),
+            "{found:?}"
+        );
+    }
+
+    #[test]
+    fn a_file_with_no_tasks_is_an_error() {
+        assert_eq!(
+            errors("# Title\n\n## Phase 1\n"),
+            [(
+                1,
+                "no tasks found; expected `### Task N: <summary>` under `## Phase` headings"
+                    .to_string()
+            )]
+        );
+        assert!(errors("").iter().any(|(_, m)| m.contains("no tasks found")));
+    }
+
+    #[test]
+    fn a_file_with_only_malformed_headings_reports_those_not_no_tasks() {
+        let found = errors("## P\n\n### Notes\n\ntext\n");
+        assert_eq!(found.len(), 1, "{found:?}");
+        assert!(found[0].1.contains("expected `### Task N:"));
     }
 }

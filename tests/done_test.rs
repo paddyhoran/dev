@@ -349,3 +349,31 @@ fn a_follow_ups_failure_stops_before_anything_is_landed_or_removed() {
     assert!(!String::from_utf8_lossy(&log.stdout).contains("add a"));
     assert!(matches!(tracker.calls.borrow()[0], TrackerCall::Preflight));
 }
+
+#[test]
+fn a_follow_ups_file_in_the_wrong_format_stops_done_rather_than_being_skipped() {
+    let fx = Fixture::new();
+    let a = feature_a(&fx);
+    // Tasks one heading level too high, as the add-to-follow-ups template writes them.
+    write_follow_ups(
+        &a,
+        "# Follow Ups\n\n## Phase 1\n\n## Task 1: Broken\n\nCommit-Type: fix\nCommit-Scope: cli\n\nbody\n",
+    );
+    jira_config(&fx);
+    let tracker = FakeIssueTracker::new();
+    let prompter = ScriptedPrompter::new(None, &["feature-a"]);
+
+    let err = dev::commands::done::run_with_editor(
+        &fx.repo(),
+        &prompter,
+        "true",
+        &FakeRex::none(),
+        &tracker,
+    )
+    .expect_err("should stop");
+
+    assert!(format!("{err:#}").contains("problem(s) found"), "{err:#}");
+    assert!(a.exists());
+    assert!(branch_exists(&fx, "feature-a"));
+    assert!(tracker.calls.borrow().is_empty());
+}
