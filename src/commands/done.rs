@@ -64,8 +64,12 @@ pub fn run_with_editor(
     // in the feature's worktree, which is deleted below. A failure here stops
     // `done`, so nothing is lost.
     let follow_ups = feature.path.join("temp").join("Follow Ups.md");
-    if follow_ups.is_file() {
-        println!("dev done: creating tickets from {}", follow_ups.display());
+    if follow_ups.is_file()
+        && ask_yes_no(
+            prompter,
+            &format!("Create tickets from {}?", follow_ups.display()),
+        )?
+    {
         tickets::process_file(repo, &follow_ups, tracker, None, prompter)?;
     }
 

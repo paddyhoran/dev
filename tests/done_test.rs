@@ -293,8 +293,8 @@ fn creates_tickets_from_the_features_follow_ups_file_before_landing() {
     jira_config(&fx);
     let tracker = FakeIssueTracker::new();
     // Feature, then (no open epics, so an epic summary is typed) the ticket, then bump.
-    let prompter =
-        ScriptedPrompter::new(None, &["feature-a", "Create", "No"]).with_inputs(&["Follow ups"]);
+    let prompter = ScriptedPrompter::new(None, &["feature-a", "Yes", "Create", "No"])
+        .with_inputs(&["Follow ups"]);
 
     dev::commands::done::run_with_editor(&fx.repo(), &prompter, "true", &FakeRex::none(), &tracker)
         .unwrap();
@@ -324,7 +324,7 @@ fn a_follow_ups_failure_stops_before_anything_is_landed_or_removed() {
     write_follow_ups(&a, FOLLOW_UPS);
     jira_config(&fx);
     let tracker = FakeIssueTracker::new().failing_preflight("run `acli jira auth login`");
-    let prompter = ScriptedPrompter::new(None, &["feature-a"]);
+    let prompter = ScriptedPrompter::new(None, &["feature-a", "Yes"]);
 
     let err = dev::commands::done::run_with_editor(
         &fx.repo(),
@@ -361,7 +361,7 @@ fn a_follow_ups_file_in_the_wrong_format_stops_done_rather_than_being_skipped() 
     );
     jira_config(&fx);
     let tracker = FakeIssueTracker::new();
-    let prompter = ScriptedPrompter::new(None, &["feature-a"]);
+    let prompter = ScriptedPrompter::new(None, &["feature-a", "Yes"]);
 
     let err = dev::commands::done::run_with_editor(
         &fx.repo(),
@@ -376,4 +376,25 @@ fn a_follow_ups_file_in_the_wrong_format_stops_done_rather_than_being_skipped() 
     assert!(a.exists());
     assert!(branch_exists(&fx, "feature-a"));
     assert!(tracker.calls.borrow().is_empty());
+}
+
+#[test]
+fn declining_the_follow_ups_prompt_skips_the_tickets_and_carries_on() {
+    let fx = Fixture::new();
+    let a = feature_a(&fx);
+    ignore_temp(&fx);
+    write_follow_ups(&a, FOLLOW_UPS);
+    jira_config(&fx);
+    let tracker = FakeIssueTracker::new();
+    let prompter = ScriptedPrompter::new(None, &["feature-a", "No", "No"]);
+
+    dev::commands::done::run_with_editor(&fx.repo(), &prompter, "true", &FakeRex::none(), &tracker)
+        .unwrap();
+
+    assert!(tracker.calls.borrow().is_empty());
+    assert!(!a.exists(), "the feature is still finished");
+    let seen = prompter.seen.borrow();
+    assert!(seen[1].0.starts_with("Create tickets from "), "{seen:?}");
+    // Yes is the default (first) choice.
+    assert_eq!(seen[1].1, ["Yes", "No"]);
 }
