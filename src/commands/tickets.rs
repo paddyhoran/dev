@@ -53,9 +53,8 @@ pub fn execute(
     create_all: Option<EpicChoice>,
     prompter: &dyn Prompter,
 ) -> Result<()> {
-    let file = load(path)?;
-
     if dry_run {
+        let file = load(path)?;
         // Dry-run must work offline and without Jira set up, so a missing
         // project is reported rather than fatal.
         let config = Config::load(&repo.root).and_then(|c| c.jira_project().map(str::to_string));
@@ -63,11 +62,32 @@ pub fn execute(
         return Ok(());
     }
 
+    process_file(
+        repo,
+        path,
+        &JiraTracker::new(),
+        create_all.as_ref(),
+        prompter,
+    )
+}
+
+/// Create the tickets in the file at `path` for real: interactively, or
+/// without prompting when `create_all` names the epic. Fails if the file is
+/// invalid or any ticket could not be created. Shared with `dev done`, which
+/// runs it over the follow-ups file.
+pub fn process_file(
+    repo: &Repo,
+    path: &Path,
+    tracker: &dyn IssueTracker,
+    create_all: Option<&EpicChoice>,
+    prompter: &dyn Prompter,
+) -> Result<()> {
+    let file = load(path)?;
     let config = Config::load(&repo.root)?;
     let project = config.jira_project()?;
     let report = match create_all {
-        Some(epic) => run_create_all(project, &file, &JiraTracker::new(), &epic)?,
-        None => run(project, &file, &JiraTracker::new(), prompter)?,
+        Some(epic) => run_create_all(project, &file, tracker, epic)?,
+        None => run(project, &file, tracker, prompter)?,
     };
     if !report.failed.is_empty() {
         bail!("{} ticket(s) could not be created", report.failed.len());

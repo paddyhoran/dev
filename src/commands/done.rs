@@ -1,8 +1,11 @@
 use super::sync::{self, Candidate};
+use super::tickets;
 use crate::editor;
 use crate::error::DevError;
 use crate::git::conflict::Resolution;
 use crate::git::{Repo, cherry, worktree};
+use crate::issue_tracker::IssueTracker;
+use crate::jira::JiraTracker;
 use crate::picker::Prompter;
 use crate::rex::{self, Sessions};
 use anyhow::{Result, bail};
@@ -10,7 +13,13 @@ use std::collections::HashSet;
 
 pub fn run(repo: &Repo, prompter: &dyn Prompter) -> Result<()> {
     let editor_bin = editor::resolve_editor()?;
-    run_with_editor(repo, prompter, &editor_bin, &rex::RexCli)
+    run_with_editor(
+        repo,
+        prompter,
+        &editor_bin,
+        &rex::RexCli,
+        &JiraTracker::new(),
+    )
 }
 
 /// Same `run` / `run_with_editor` split as `sync` — see
@@ -20,6 +29,7 @@ pub fn run_with_editor(
     prompter: &dyn Prompter,
     editor_bin: &str,
     rex: &dyn Sessions,
+    tracker: &dyn IssueTracker,
 ) -> Result<()> {
     if !repo.is_main_worktree()? || !repo.is_on_main()? {
         return Err(DevError::NotOnMainBranch {
@@ -48,6 +58,15 @@ pub fn run_with_editor(
             "`dev done` can't be run from the Rex session `{}` it is finishing; run it from your main session",
             feature.branch
         );
+    }
+
+    // Capture follow-ups before anything is merged or removed: the file lives
+    // in the feature's worktree, which is deleted below. A failure here stops
+    // `done`, so nothing is lost.
+    let follow_ups = feature.path.join("temp").join("Follow Ups.md");
+    if follow_ups.is_file() {
+        println!("dev done: creating tickets from {}", follow_ups.display());
+        tickets::process_file(repo, &follow_ups, tracker, None, prompter)?;
     }
 
     repo.git.run(&["fetch", "--all"])?;

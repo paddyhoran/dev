@@ -181,6 +181,10 @@ could also match a pinned dependency's version elsewhere in the same file.
 When a feature is fully synced into `main` and you're ready to wrap it up, run `dev done`
 (alias `dev d`). It must be run from `main`, and not from the feature's own Rex session. A picker
 will be displayed showing all current features. When you select a feature `dev` will:
+ - if the feature's worktree has a `temp/Follow Ups.md`, run `dev tickets` on it first (the same
+   interactive flow, so you can capture follow-ups before the worktree is deleted). If that fails,
+   for example the file is invalid or Jira can't be reached, `dev done` stops with nothing merged
+   or removed, so you can fix it and re-run. Tickets that already exist default to Skip on a re-run
  - run a version of `sync` repeatedly that focuses on the feature branch only
  - once all changes are added to `main`:
    - remove the git worktree

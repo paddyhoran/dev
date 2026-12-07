@@ -1,6 +1,6 @@
 mod common;
 
-use common::{Fixture, ScriptedPrompter};
+use common::{FakeIssueTracker, Fixture, ScriptedPrompter, TrackerCall};
 use dev::rex::Sessions;
 use std::cell::RefCell;
 
@@ -65,8 +65,14 @@ fn no_features_is_a_clean_noop() {
     let repo = fx.repo();
     let prompter = ScriptedPrompter::new(None, &[]);
 
-    dev::commands::done::run_with_editor(&repo, &prompter, "true", &FakeRex::none())
-        .expect("done should succeed");
+    dev::commands::done::run_with_editor(
+        &repo,
+        &prompter,
+        "true",
+        &FakeRex::none(),
+        &FakeIssueTracker::new(),
+    )
+    .expect("done should succeed");
 }
 
 #[test]
@@ -87,8 +93,14 @@ fn merges_everything_then_removes_worktree_and_branches() {
     let repo = fx.repo();
     let prompter = ScriptedPrompter::new(None, &["feature-a", "No"]);
 
-    dev::commands::done::run_with_editor(&repo, &prompter, "true", &FakeRex::none())
-        .expect("done should succeed");
+    dev::commands::done::run_with_editor(
+        &repo,
+        &prompter,
+        "true",
+        &FakeRex::none(),
+        &FakeIssueTracker::new(),
+    )
+    .expect("done should succeed");
 
     assert!(!a.exists(), "worktree should be removed");
     assert!(
@@ -122,8 +134,14 @@ fn unpushed_feature_branch_is_removed_without_remote_error() {
     let repo = fx.repo();
     let prompter = ScriptedPrompter::new(None, &["feature-a", "No"]);
 
-    dev::commands::done::run_with_editor(&repo, &prompter, "true", &FakeRex::none())
-        .expect("done should succeed");
+    dev::commands::done::run_with_editor(
+        &repo,
+        &prompter,
+        "true",
+        &FakeRex::none(),
+        &FakeIssueTracker::new(),
+    )
+    .expect("done should succeed");
     assert!(!a.exists());
     assert!(!branch_exists(&fx, "feature-a"));
 }
@@ -136,7 +154,14 @@ fn refuses_from_a_feature_worktree() {
     let prompter = ScriptedPrompter::new(None, &[]);
 
     assert!(
-        dev::commands::done::run_with_editor(&repo, &prompter, "true", &FakeRex::none()).is_err()
+        dev::commands::done::run_with_editor(
+            &repo,
+            &prompter,
+            "true",
+            &FakeRex::none(),
+            &FakeIssueTracker::new()
+        )
+        .is_err()
     );
 }
 
@@ -156,7 +181,14 @@ fn offers_to_close_the_rex_session_last_and_closes_it_on_yes() {
     let rex = FakeRex::new(Some("main-session"), &[("feature-a", "session:7")]);
     let prompter = ScriptedPrompter::new(None, &["feature-a", "No", "Yes"]);
 
-    dev::commands::done::run_with_editor(&fx.repo(), &prompter, "true", &rex).unwrap();
+    dev::commands::done::run_with_editor(
+        &fx.repo(),
+        &prompter,
+        "true",
+        &rex,
+        &FakeIssueTracker::new(),
+    )
+    .unwrap();
 
     assert_eq!(*rex.killed.borrow(), ["session:7"]);
     let seen = prompter.seen.borrow();
@@ -180,7 +212,14 @@ fn keeps_the_rex_session_on_no() {
     let rex = FakeRex::new(Some("main-session"), &[("feature-a", "session:7")]);
     let prompter = ScriptedPrompter::new(None, &["feature-a", "No", "No"]);
 
-    dev::commands::done::run_with_editor(&fx.repo(), &prompter, "true", &rex).unwrap();
+    dev::commands::done::run_with_editor(
+        &fx.repo(),
+        &prompter,
+        "true",
+        &rex,
+        &FakeIssueTracker::new(),
+    )
+    .unwrap();
 
     assert!(rex.killed.borrow().is_empty());
 }
@@ -191,7 +230,14 @@ fn no_rex_prompt_when_the_feature_has_no_session() {
     feature_a(&fx);
     let prompter = ScriptedPrompter::new(None, &["feature-a", "No"]);
 
-    dev::commands::done::run_with_editor(&fx.repo(), &prompter, "true", &FakeRex::none()).unwrap();
+    dev::commands::done::run_with_editor(
+        &fx.repo(),
+        &prompter,
+        "true",
+        &FakeRex::none(),
+        &FakeIssueTracker::new(),
+    )
+    .unwrap();
 
     assert_eq!(prompter.seen.borrow().len(), 2);
 }
@@ -203,10 +249,103 @@ fn refuses_from_the_features_own_rex_session_before_changing_anything() {
     let rex = FakeRex::new(Some("feature-a"), &[("feature-a", "session:7")]);
     let prompter = ScriptedPrompter::new(None, &["feature-a"]);
 
-    let err = dev::commands::done::run_with_editor(&fx.repo(), &prompter, "true", &rex)
-        .expect_err("should refuse");
+    let err = dev::commands::done::run_with_editor(
+        &fx.repo(),
+        &prompter,
+        "true",
+        &rex,
+        &FakeIssueTracker::new(),
+    )
+    .expect_err("should refuse");
 
     assert!(err.to_string().contains("feature-a"), "{err}");
     assert!(a.exists(), "nothing should have been removed");
     assert!(rex.killed.borrow().is_empty());
+}
+
+const FOLLOW_UPS: &str = "# Follow Ups\n\n## Phase 1\n\n### Task 1: Export is slow\n\nCommit-Type: fix\nCommit-Scope: cli\n\nWhy it matters.\n";
+
+/// `temp/` is gitignored in real projects, which is what lets `git worktree
+/// remove` delete a worktree that still holds a follow-ups file.
+fn ignore_temp(fx: &Fixture) {
+    let exclude = fx.work.join(".git/info/exclude");
+    std::fs::create_dir_all(exclude.parent().unwrap()).unwrap();
+    std::fs::write(exclude, "temp/\n").unwrap();
+}
+
+fn write_follow_ups(feature: &std::path::Path, text: &str) {
+    std::fs::create_dir_all(feature.join("temp")).unwrap();
+    std::fs::write(feature.join("temp/Follow Ups.md"), text).unwrap();
+}
+
+fn jira_config(fx: &Fixture) {
+    fx.write_config(
+        "[commit]\ntypes = [\"feat\", \"fix\"]\nscopes = [\"cli\"]\n\n[jira]\nproject = \"PROJ\"\n",
+    );
+}
+
+#[test]
+fn creates_tickets_from_the_features_follow_ups_file_before_landing() {
+    let fx = Fixture::new();
+    let a = feature_a(&fx);
+    ignore_temp(&fx);
+    write_follow_ups(&a, FOLLOW_UPS);
+    jira_config(&fx);
+    let tracker = FakeIssueTracker::new();
+    // Feature, then (no open epics, so an epic summary is typed) the ticket, then bump.
+    let prompter =
+        ScriptedPrompter::new(None, &["feature-a", "Create", "No"]).with_inputs(&["Follow ups"]);
+
+    dev::commands::done::run_with_editor(&fx.repo(), &prompter, "true", &FakeRex::none(), &tracker)
+        .unwrap();
+
+    assert_eq!(tracker.created_tickets().len(), 1);
+    assert_eq!(tracker.created_tickets()[0].summary, "Export is slow");
+    assert!(!a.exists(), "the feature is still finished afterwards");
+}
+
+#[test]
+fn does_not_touch_the_tracker_without_a_follow_ups_file() {
+    let fx = Fixture::new();
+    feature_a(&fx);
+    let tracker = FakeIssueTracker::new();
+    let prompter = ScriptedPrompter::new(None, &["feature-a", "No"]);
+
+    dev::commands::done::run_with_editor(&fx.repo(), &prompter, "true", &FakeRex::none(), &tracker)
+        .unwrap();
+
+    assert!(tracker.calls.borrow().is_empty(), "{:?}", tracker.calls);
+}
+
+#[test]
+fn a_follow_ups_failure_stops_before_anything_is_landed_or_removed() {
+    let fx = Fixture::new();
+    let a = feature_a(&fx);
+    write_follow_ups(&a, FOLLOW_UPS);
+    jira_config(&fx);
+    let tracker = FakeIssueTracker::new().failing_preflight("run `acli jira auth login`");
+    let prompter = ScriptedPrompter::new(None, &["feature-a"]);
+
+    let err = dev::commands::done::run_with_editor(
+        &fx.repo(),
+        &prompter,
+        "true",
+        &FakeRex::none(),
+        &tracker,
+    )
+    .expect_err("should stop");
+
+    assert!(
+        format!("{err:#}").contains("acli jira auth login"),
+        "{err:#}"
+    );
+    assert!(a.exists());
+    assert!(branch_exists(&fx, "feature-a"));
+    let log = std::process::Command::new("git")
+        .args(["log", "main", "--format=%s"])
+        .current_dir(&fx.work)
+        .output()
+        .unwrap();
+    assert!(!String::from_utf8_lossy(&log.stdout).contains("add a"));
+    assert!(matches!(tracker.calls.borrow()[0], TrackerCall::Preflight));
 }
