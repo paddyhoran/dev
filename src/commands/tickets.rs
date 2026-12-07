@@ -35,9 +35,24 @@ pub struct Report {
     pub not_reached: Vec<String>,
 }
 
-/// `dev tickets <path> [--dry-run]`. The file is read and checked first, so a
+/// Which epic `--create-all` puts the tickets under.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum EpicChoice {
+    /// An existing epic, by key.
+    Key(String),
+    /// A new epic with this summary.
+    Summary(String),
+}
+
+/// `dev tickets <path> [--dry-run] [--create-all --epic-key K | --epic-summary S]`. The file is read and checked first, so a
 /// malformed file fails fast without needing the config, `acli` or a login.
-pub fn execute(repo: &Repo, path: &Path, dry_run: bool, prompter: &dyn Prompter) -> Result<()> {
+pub fn execute(
+    repo: &Repo,
+    path: &Path,
+    dry_run: bool,
+    create_all: Option<EpicChoice>,
+    prompter: &dyn Prompter,
+) -> Result<()> {
     let file = load(path)?;
 
     if dry_run {
@@ -50,7 +65,10 @@ pub fn execute(repo: &Repo, path: &Path, dry_run: bool, prompter: &dyn Prompter)
 
     let config = Config::load(&repo.root)?;
     let project = config.jira_project()?;
-    let report = run(project, &file, &JiraTracker::new(), prompter)?;
+    let report = match create_all {
+        Some(epic) => run_create_all(project, &file, &JiraTracker::new(), &epic)?,
+        None => run(project, &file, &JiraTracker::new(), prompter)?,
+    };
     if !report.failed.is_empty() {
         bail!("{} ticket(s) could not be created", report.failed.len());
     }
@@ -129,6 +147,71 @@ pub fn run(
     Ok(report)
 }
 
+/// `--create-all`: create every ticket in `file` under `epic` without
+/// prompting. A ticket whose summary already exists under the epic is left
+/// alone, and one the tracker refuses is recorded in the report while the rest
+/// are still created. The epic is checked before anything is created, so a
+/// bad key aborts the run.
+pub fn run_create_all(
+    project: &str,
+    file: &TicketFile,
+    tracker: &dyn IssueTracker,
+    epic: &EpicChoice,
+) -> Result<Report> {
+    tracker.preflight()?;
+
+    let (epic_key, mut existing) = match epic {
+        EpicChoice::Key(key) => (key.clone(), existing_children(tracker, key)?),
+        EpicChoice::Summary(summary) => {
+            let epic = tracker.create_epic(project, summary, true)?;
+            println!("Created epic {} {}", epic.key, epic.url);
+            (epic.key, HashMap::new())
+        }
+    };
+    let mut report = Report {
+        epic_key,
+        ..Report::default()
+    };
+
+    for phase in &file.phases {
+        println!("\n{}", phase.name);
+        for ticket in &phase.tickets {
+            if let Some(key) = take_existing(&mut existing, &ticket.summary) {
+                println!("Exists {key} {}", ticket.summary);
+                report.existing.push((ticket.summary.clone(), key));
+                continue;
+            }
+            match tracker.create_ticket(project, &report.epic_key, &new_ticket(ticket)?) {
+                Ok(created) => {
+                    println!("Created {} {}", created.key, created.url);
+                    report.created.push((ticket.summary.clone(), created));
+                }
+                Err(error) => {
+                    let error = format!("{error:#}");
+                    eprintln!("Could not create \"{}\":\n{error}", ticket.summary);
+                    report.failed.push((ticket.summary.clone(), error));
+                }
+            }
+        }
+    }
+
+    print_report(&report);
+    Ok(report)
+}
+
+/// The tickets already under `epic_key`, as the keys found per summary, so a
+/// summary repeated in the file only matches as many tickets as already exist.
+fn existing_children(
+    tracker: &dyn IssueTracker,
+    epic_key: &str,
+) -> Result<HashMap<String, Vec<String>>> {
+    let mut existing: HashMap<String, Vec<String>> = HashMap::new();
+    for child in tracker.list_children(epic_key)? {
+        existing.entry(child.summary).or_default().push(child.key);
+    }
+    Ok(existing)
+}
+
 /// Returns the epic's key and its existing children, as a count per summary
 /// so a summary repeated in the file only matches as many tickets as already
 /// exist. Each entry is the keys of the children with that summary.
@@ -159,10 +242,7 @@ fn choose_epic(
     match chosen {
         Some(index) => {
             let key = epics[index].key.clone();
-            let mut existing: HashMap<String, Vec<String>> = HashMap::new();
-            for child in tracker.list_children(&key)? {
-                existing.entry(child.summary).or_default().push(child.key);
-            }
+            let existing = existing_children(tracker, &key)?;
             Ok((key, existing))
         }
         None => {

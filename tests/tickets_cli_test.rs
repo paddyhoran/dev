@@ -159,3 +159,63 @@ fn a_real_run_without_acli_says_how_to_install_it() {
         stderr(&output)
     );
 }
+
+fn rejected_before_anything_runs(args: &[&str]) {
+    let fx = Fixture::new();
+    fx.write_config(&format!("{CONFIG}\n[jira]\nproject = \"PROJ\"\n"));
+    let path = write_tickets(&fx, VALID);
+    let mut full = vec!["tickets", path.to_str().unwrap()];
+    full.extend_from_slice(args);
+
+    let output = dev_without_acli(&fx, &full);
+
+    assert!(!output.status.success());
+    let err = stderr(&output);
+    // A usage error from clap, not a failure to find `acli`.
+    assert!(err.contains("Usage:"), "{err}");
+    assert!(stdout(&output).is_empty());
+}
+
+#[test]
+fn create_all_needs_an_epic() {
+    rejected_before_anything_runs(&["--create-all"]);
+}
+
+#[test]
+fn create_all_takes_only_one_epic_flag() {
+    rejected_before_anything_runs(&[
+        "--create-all",
+        "--epic-key",
+        "PROJ-1",
+        "--epic-summary",
+        "X",
+    ]);
+}
+
+#[test]
+fn the_epic_flags_need_create_all() {
+    rejected_before_anything_runs(&["--epic-key", "PROJ-1"]);
+    rejected_before_anything_runs(&["--epic-summary", "X"]);
+}
+
+#[test]
+fn dry_run_wins_over_create_all() {
+    let fx = Fixture::new();
+    fx.write_config(CONFIG);
+    let path = write_tickets(&fx, VALID);
+
+    let output = dev_without_acli(
+        &fx,
+        &[
+            "tickets",
+            path.to_str().unwrap(),
+            "--create-all",
+            "--epic-key",
+            "PROJ-1",
+            "--dry-run",
+        ],
+    );
+
+    assert!(output.status.success(), "{}", stderr(&output));
+    assert!(stdout(&output).contains("2 ticket(s) would be created"));
+}

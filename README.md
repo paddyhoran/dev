@@ -302,3 +302,25 @@ ticket ends up failed, the command exits non-zero after the summary.
 Re-running is safe. Tickets whose summary already exists under the chosen epic are marked as
 existing and default to **Skip**, so you can pick up a run that stopped part way. Choose
 **Create anyway** if you do want a duplicate.
+
+### Creating everything without prompts
+
+`--create-all` creates every ticket with no prompting. It needs to be told which epic, with exactly
+one of:
+
+```
+dev tickets tasks.md --create-all --epic-key PROJ-123          # an existing epic
+dev tickets tasks.md --create-all --epic-summary "Q1 export"   # a new epic
+```
+
+Passing neither, or both, is a usage error, and so is `--epic-key` or `--epic-summary` without
+`--create-all`. In this mode `dev`:
+ - checks the epic first (for `--epic-key`, by reading its tickets), so a wrong key stops the run
+   before anything is created;
+ - **skips** tickets whose summary already exists under the epic, so re-running is safe. There is no
+   "create anyway" here;
+ - keeps going when Jira refuses a ticket, with no retry. It reports the failure in the summary and
+   exits non-zero at the end;
+ - prints `Created KEY url` for each ticket and the final summary, but not the ticket previews.
+
+`--dry-run` still wins: with it, nothing is sent to Jira and the epic flags are ignored.

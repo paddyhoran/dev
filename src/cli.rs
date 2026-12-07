@@ -51,5 +51,21 @@ pub enum Command {
         /// without contacting Jira
         #[arg(long)]
         dry_run: bool,
+
+        /// Create every ticket without prompting. Needs `--epic-key` or
+        /// `--epic-summary` to say which epic. Tickets already under the epic
+        /// are skipped, and a ticket Jira refuses is reported and the rest
+        /// still created.
+        #[arg(long, requires = "epic")]
+        create_all: bool,
+
+        /// With `--create-all`: create the tickets under this existing epic
+        #[arg(long, group = "epic", requires = "create_all")]
+        epic_key: Option<String>,
+
+        /// With `--create-all`: create a new epic with this summary and put
+        /// the tickets under it
+        #[arg(long, group = "epic", requires = "create_all")]
+        epic_summary: Option<String>,
     },
 }

@@ -1,7 +1,7 @@
 mod common;
 
 use common::{FakeIssueTracker, ScriptedPrompter, TrackerCall};
-use dev::commands::tickets::{self, Report};
+use dev::commands::tickets::{self, EpicChoice, Report};
 use dev::issue_tracker::{CreatedIssue, IssueKind};
 use dev::tickets_file::{TicketFile, parse_and_validate};
 
@@ -284,4 +284,129 @@ fn created_issues_are_reported_with_their_keys() {
 
     assert_eq!(report.epic_key, "PROJ-50");
     assert_eq!(report.created[0].1.key, "PROJ-1");
+}
+
+fn create_all(
+    file: &TicketFile,
+    tracker: &FakeIssueTracker,
+    epic: EpicChoice,
+) -> anyhow::Result<Report> {
+    tickets::run_create_all("PROJ", file, tracker, &epic)
+}
+
+#[test]
+fn create_all_with_an_epic_key_creates_every_ticket_under_it() {
+    let tracker = FakeIssueTracker::new();
+
+    let report = create_all(
+        &file(&[("A", "feat"), ("B", "fix")]),
+        &tracker,
+        EpicChoice::Key("PROJ-9".into()),
+    )
+    .unwrap();
+
+    let calls = tracker.calls.borrow();
+    assert_eq!(calls[0], TrackerCall::Preflight);
+    assert_eq!(
+        calls[1],
+        TrackerCall::ListChildren {
+            epic_key: "PROJ-9".into()
+        }
+    );
+    // No epic is listed or created, and every ticket goes under the key.
+    assert_eq!(calls.len(), 4, "{calls:?}");
+    for call in calls.iter().skip(2) {
+        let TrackerCall::CreateTicket { epic_key, .. } = call else {
+            panic!("unexpected call {call:?}");
+        };
+        assert_eq!(epic_key, "PROJ-9");
+    }
+    assert_eq!(report.epic_key, "PROJ-9");
+    assert_eq!(report.created.len(), 2);
+    assert_eq!(tracker.created_tickets()[1].kind, IssueKind::Bug);
+}
+
+#[test]
+fn create_all_with_an_epic_summary_creates_the_epic_then_the_tickets() {
+    let tracker = FakeIssueTracker::new();
+    tracker.script_create_epic(Ok(CreatedIssue {
+        key: "PROJ-50".into(),
+        url: "https://jira/PROJ-50".into(),
+    }));
+
+    let report = create_all(
+        &file(&[("A", "feat"), ("B", "feat")]),
+        &tracker,
+        EpicChoice::Summary("Big epic".into()),
+    )
+    .unwrap();
+
+    let calls = tracker.calls.borrow();
+    assert_eq!(
+        calls[1],
+        TrackerCall::CreateEpic {
+            project: "PROJ".into(),
+            summary: "Big epic".into(),
+            assign_to_me: true
+        }
+    );
+    assert_eq!(report.epic_key, "PROJ-50");
+    for call in calls.iter().skip(2) {
+        let TrackerCall::CreateTicket { epic_key, .. } = call else {
+            panic!("unexpected call {call:?}");
+        };
+        assert_eq!(epic_key, "PROJ-50");
+    }
+    assert_eq!(report.created.len(), 2);
+}
+
+#[test]
+fn create_all_skips_tickets_that_already_exist_under_the_epic() {
+    let tracker = FakeIssueTracker::new().with_children(&[("PROJ-3", "A")]);
+
+    let report = create_all(
+        &file(&[("A", "feat"), ("B", "feat")]),
+        &tracker,
+        EpicChoice::Key("PROJ-9".into()),
+    )
+    .unwrap();
+
+    assert_eq!(report.existing, [("A".to_string(), "PROJ-3".to_string())]);
+    assert_eq!(report.created.len(), 1);
+    assert_eq!(report.created[0].0, "B");
+    assert_eq!(tracker.created_tickets().len(), 1);
+}
+
+#[test]
+fn create_all_records_a_failure_and_carries_on() {
+    let tracker = FakeIssueTracker::new();
+    tracker.script_create_ticket(Err("bad field"));
+
+    let report = create_all(
+        &file(&[("A", "feat"), ("B", "feat"), ("C", "feat")]),
+        &tracker,
+        EpicChoice::Key("PROJ-9".into()),
+    )
+    .unwrap();
+
+    assert_eq!(report.failed, [("A".to_string(), "bad field".to_string())]);
+    let created: Vec<&str> = report.created.iter().map(|(s, _)| s.as_str()).collect();
+    assert_eq!(created, ["B", "C"]);
+    // No automatic retry: A was only tried once.
+    assert_eq!(tracker.created_tickets().len(), 3);
+}
+
+#[test]
+fn create_all_aborts_before_creating_anything_when_the_epic_cannot_be_read() {
+    let tracker = FakeIssueTracker::new().failing_list_children("no such issue");
+
+    let err = create_all(
+        &file(&[("A", "feat")]),
+        &tracker,
+        EpicChoice::Key("PROJ-404".into()),
+    )
+    .expect_err("should abort");
+
+    assert!(format!("{err:#}").contains("no such issue"), "{err:#}");
+    assert!(tracker.created_tickets().is_empty());
 }
