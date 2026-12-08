@@ -44,6 +44,8 @@ fn dry_run_shows_every_ticket_without_needing_acli_or_a_login() {
         "{out}"
     );
     assert!(out.contains("2 ticket(s) would be created"), "{out}");
+    // A dry run sends nothing, so it leaves no log behind either.
+    assert!(!fx.work.join("tickets Tickets.md").exists());
 }
 
 #[test]

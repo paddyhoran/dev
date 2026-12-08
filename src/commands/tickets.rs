@@ -6,7 +6,7 @@ use crate::picker::Prompter;
 use crate::tickets_file::{Ticket, TicketFile, parse_and_validate};
 use anyhow::{Context, Result, bail};
 use std::collections::HashMap;
-use std::path::Path;
+use std::path::{Path, PathBuf};
 
 /// How many open epics the picker offers. There is no pagination, so a
 /// project with more than this gets a note and can still create a new epic.
@@ -33,6 +33,52 @@ pub struct Report {
     pub failed: Vec<(String, String)>,
     /// Never offered, because the user quit first.
     pub not_reached: Vec<String>,
+    /// Every ticket in file order with what happened to it, for the log
+    /// `dev tickets` leaves beside the tickets file.
+    pub entries: Vec<Entry>,
+}
+
+/// What happened to one ticket of the file.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum Outcome {
+    Created(CreatedIssue),
+    /// Already under the epic, with this key, and not recreated.
+    Existing(String),
+    /// Declined by the user.
+    Skipped,
+    /// The tracker refused it, with this error.
+    Failed(String),
+    /// Never offered, because the user quit first.
+    NotReached,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct Entry {
+    pub phase: String,
+    /// The `N` of `### Task N: ...`.
+    pub number: u32,
+    pub summary: String,
+    pub outcome: Outcome,
+}
+
+impl Report {
+    /// Note what became of `ticket`, in the per-outcome list and in `entries`.
+    fn record(&mut self, phase: &str, ticket: &Ticket, outcome: Outcome) {
+        let summary = ticket.summary.clone();
+        match &outcome {
+            Outcome::Created(issue) => self.created.push((summary.clone(), issue.clone())),
+            Outcome::Existing(key) => self.existing.push((summary.clone(), key.clone())),
+            Outcome::Skipped => self.skipped.push(summary.clone()),
+            Outcome::Failed(error) => self.failed.push((summary.clone(), error.clone())),
+            Outcome::NotReached => self.not_reached.push(summary.clone()),
+        }
+        self.entries.push(Entry {
+            phase: phase.to_string(),
+            number: ticket.number,
+            summary,
+            outcome,
+        });
+    }
 }
 
 /// Which epic `--create-all` puts the tickets under.
@@ -89,10 +135,83 @@ pub fn process_file(
         Some(epic) => run_create_all(project, &file, tracker, epic)?,
         None => run(project, &file, tracker, prompter)?,
     };
+    // Written even when some tickets failed, so what did get created is not
+    // lost. The tickets exist by now, so a write failure is reported rather
+    // than hidden.
+    let log_path = log_path(path);
+    let log = std::fs::write(&log_path, render_log(path, &report)).with_context(|| {
+        format!(
+            "tickets were created but {} could not be written",
+            log_path.display()
+        )
+    });
+    if log.is_ok() {
+        println!("Wrote {}", log_path.display());
+    }
     if !report.failed.is_empty() {
         bail!("{} ticket(s) could not be created", report.failed.len());
     }
-    Ok(())
+    log
+}
+
+/// Where the log of a run over `path` goes: beside it, as `<name> Tickets.md`,
+/// so `temp/Tasks.md` gives `temp/Tasks Tickets.md`.
+pub fn log_path(path: &Path) -> PathBuf {
+    let stem = path
+        .file_stem()
+        .map(|s| s.to_string_lossy().into_owned())
+        .unwrap_or_else(|| "Tickets".to_string());
+    path.with_file_name(format!("{stem} Tickets.md"))
+}
+
+/// The log as Markdown: one table per phase, in file order, so a reader (or
+/// an agent) can match each task to its ticket by phase and task number.
+pub fn render_log(source: &Path, report: &Report) -> String {
+    let name = source
+        .file_name()
+        .map(|n| n.to_string_lossy().into_owned())
+        .unwrap_or_default();
+    let mut out = format!(
+        "# Tickets for {name}\n\nEpic: {}\n",
+        if report.epic_key.is_empty() {
+            "(none)"
+        } else {
+            &report.epic_key
+        }
+    );
+
+    let mut phase: Option<&str> = None;
+    for entry in &report.entries {
+        if phase != Some(entry.phase.as_str()) {
+            out.push_str(&format!(
+                "\n## {}\n\n| Task | Summary | Status | Ticket | URL / Error |\n|------|---------|--------|--------|-------------|\n",
+                entry.phase
+            ));
+            phase = Some(&entry.phase);
+        }
+        let (status, key, url) = match &entry.outcome {
+            Outcome::Created(issue) => ("created", issue.key.as_str(), issue.url.as_str()),
+            Outcome::Existing(key) => ("existing", key.as_str(), ""),
+            Outcome::Skipped => ("skipped", "", ""),
+            Outcome::Failed(error) => ("failed", "", error.as_str()),
+            Outcome::NotReached => ("not reached", "", ""),
+        };
+        out.push_str(&format!(
+            "| {} | {} | {status} | {key} | {} |\n",
+            entry.number,
+            cell(&entry.summary),
+            cell(url)
+        ));
+    }
+    out
+}
+
+/// A table cell: one line, with `|` escaped so it can't split the row.
+fn cell(text: &str) -> String {
+    text.split_whitespace()
+        .collect::<Vec<_>>()
+        .join(" ")
+        .replace('|', "\\|")
 }
 
 /// Read and validate the tickets file. Every problem is printed with its
@@ -148,7 +267,7 @@ pub fn run(
         println!("\n{}", phase.name);
         for ticket in &phase.tickets {
             if quit {
-                report.not_reached.push(ticket.summary.clone());
+                report.record(&phase.name, ticket, Outcome::NotReached);
                 continue;
             }
             let existing_key = take_existing(&mut existing, &ticket.summary);
@@ -156,6 +275,7 @@ pub fn run(
                 project,
                 tracker,
                 prompter,
+                &phase.name,
                 ticket,
                 existing_key,
                 &mut report,
@@ -198,18 +318,18 @@ pub fn run_create_all(
         for ticket in &phase.tickets {
             if let Some(key) = take_existing(&mut existing, &ticket.summary) {
                 println!("Exists {key} {}", ticket.summary);
-                report.existing.push((ticket.summary.clone(), key));
+                report.record(&phase.name, ticket, Outcome::Existing(key));
                 continue;
             }
             match tracker.create_ticket(project, &report.epic_key, &new_ticket(ticket)?) {
                 Ok(created) => {
                     println!("Created {} {}", created.key, created.url);
-                    report.created.push((ticket.summary.clone(), created));
+                    report.record(&phase.name, ticket, Outcome::Created(created));
                 }
                 Err(error) => {
                     let error = format!("{error:#}");
                     eprintln!("Could not create \"{}\":\n{error}", ticket.summary);
-                    report.failed.push((ticket.summary.clone(), error));
+                    report.record(&phase.name, ticket, Outcome::Failed(error));
                 }
             }
         }
@@ -284,6 +404,7 @@ fn process(
     project: &str,
     tracker: &dyn IssueTracker,
     prompter: &dyn Prompter,
+    phase: &str,
     ticket: &Ticket,
     existing_key: Option<String>,
     report: &mut Report,
@@ -308,18 +429,24 @@ fn process(
         .select(&format!("{}?", ticket.summary), &options)?
         .as_str()
     {
-        CREATE | CREATE_ANYWAY => {
-            create_with_retry(project, tracker, prompter, ticket, &new_ticket, report)
-        }
+        CREATE | CREATE_ANYWAY => create_with_retry(
+            project,
+            tracker,
+            prompter,
+            phase,
+            ticket,
+            &new_ticket,
+            report,
+        ),
         SKIP => {
             match existing_key {
-                Some(key) => report.existing.push((ticket.summary.clone(), key)),
-                None => report.skipped.push(ticket.summary.clone()),
+                Some(key) => report.record(phase, ticket, Outcome::Existing(key)),
+                None => report.record(phase, ticket, Outcome::Skipped),
             }
             Ok(false)
         }
         _ => {
-            report.not_reached.push(ticket.summary.clone());
+            report.record(phase, ticket, Outcome::NotReached);
             Ok(true)
         }
     }
@@ -331,6 +458,7 @@ fn create_with_retry(
     project: &str,
     tracker: &dyn IssueTracker,
     prompter: &dyn Prompter,
+    phase: &str,
     ticket: &Ticket,
     new_ticket: &NewTicket,
     report: &mut Report,
@@ -339,7 +467,7 @@ fn create_with_retry(
         let error = match tracker.create_ticket(project, &report.epic_key, new_ticket) {
             Ok(created) => {
                 println!("Created {} {}", created.key, created.url);
-                report.created.push((ticket.summary.clone(), created));
+                report.record(phase, ticket, Outcome::Created(created));
                 return Ok(false);
             }
             Err(error) => format!("{error:#}"),
@@ -350,11 +478,11 @@ fn create_with_retry(
         match prompter.select("What now?", &options)?.as_str() {
             RETRY => continue,
             SKIP => {
-                report.failed.push((ticket.summary.clone(), error));
+                report.record(phase, ticket, Outcome::Failed(error));
                 return Ok(false);
             }
             _ => {
-                report.failed.push((ticket.summary.clone(), error));
+                report.record(phase, ticket, Outcome::Failed(error));
                 return Ok(true);
             }
         }

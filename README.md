@@ -314,6 +314,33 @@ dev tickets tasks.md
 If a ticket fails to create, `dev` shows `acli`'s error and asks **Retry / Skip / Quit**. If any
 ticket ends up failed, the command exits non-zero after the summary.
 
+### The log file
+
+After a real run, `dev tickets` also saves what it did next to the tickets file, as
+`<name> Tickets.md`: `dev tickets temp/Tasks.md` writes `temp/Tasks Tickets.md`. It is still
+printed to the terminal as well. The file has the epic key and one table per phase, in file order,
+so a person or an agent can match each task to its ticket by phase and task number:
+
+```
+# Tickets for Tasks.md
+
+Epic: PROJ-9
+
+## Phase 1
+
+| Task | Summary | Status | Ticket | URL / Error |
+|------|---------|--------|--------|-------------|
+| 1 | Add export | created | PROJ-10 | https://jira.example.com/browse/PROJ-10 |
+| 2 | Crash on save | existing | PROJ-3 |  |
+| 3 | Slow startup | failed |  | the error from Jira |
+```
+
+`Status` is one of `created`, `existing` (already under the epic), `skipped`, `failed` or
+`not reached` (you quit first). It is overwritten on every run, and a re-run lists tickets that
+already exist with their keys, so the latest file always has the complete mapping. It is written
+even when some tickets failed. `--dry-run` writes nothing. `dev done` runs `dev tickets` on
+`temp/Follow Ups.md`, so it leaves `temp/Follow Ups Tickets.md` the same way.
+
 Re-running is safe. Tickets whose summary already exists under the chosen epic are marked as
 existing and default to **Skip**, so you can pick up a run that stopped part way. Choose
 **Create anyway** if you do want a duplicate.

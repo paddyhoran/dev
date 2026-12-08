@@ -410,3 +410,110 @@ fn create_all_aborts_before_creating_anything_when_the_epic_cannot_be_read() {
     assert!(format!("{err:#}").contains("no such issue"), "{err:#}");
     assert!(tracker.created_tickets().is_empty());
 }
+
+use dev::issue_tracker::CreatedIssue as Issue;
+use std::path::Path;
+
+fn write_file(fx: &common::Fixture, name: &str, tickets: &[(&str, &str)]) -> std::path::PathBuf {
+    let mut text = String::from("# Tickets\n\n## Phase 1\n");
+    for (index, (summary, commit_type)) in tickets.iter().enumerate() {
+        text.push_str(&format!(
+            "\n### Task {}: {summary}\n\nCommit-Type: {commit_type}\nCommit-Scope: cli\n\nBody.\n",
+            index + 1
+        ));
+    }
+    let path = fx.work.join("temp").join(name);
+    std::fs::create_dir_all(path.parent().unwrap()).unwrap();
+    std::fs::write(&path, text).unwrap();
+    fx.write_config(
+        "[commit]\ntypes = [\"feat\", \"fix\"]\nscopes = [\"cli\"]\n\n[jira]\nproject = \"PROJ\"\n",
+    );
+    path
+}
+
+#[test]
+fn the_log_goes_beside_the_tickets_file_named_after_it() {
+    assert_eq!(
+        tickets::log_path(Path::new("temp/Tasks.md")),
+        Path::new("temp/Tasks Tickets.md")
+    );
+    assert_eq!(
+        tickets::log_path(Path::new("Follow Ups.md")),
+        Path::new("Follow Ups Tickets.md")
+    );
+}
+
+#[test]
+fn a_run_leaves_a_log_mapping_every_task_to_its_ticket() {
+    let fx = common::Fixture::new();
+    let path = write_file(
+        &fx,
+        "Tasks.md",
+        &[("A", "feat"), ("B", "feat"), ("C", "fix")],
+    );
+    let tracker = FakeIssueTracker::new().with_children(&[("PROJ-3", "B")]);
+    tracker.script_create_ticket(Ok(Issue {
+        key: "PROJ-10".into(),
+        url: "https://jira/PROJ-10".into(),
+    }));
+    tracker.script_create_ticket(Err("bad field"));
+    let prompter = ScriptedPrompter::new(None, &[]);
+
+    let err = tickets::process_file(
+        &fx.repo(),
+        &path,
+        &tracker,
+        Some(&EpicChoice::Key("PROJ-9".into())),
+        &prompter,
+    )
+    .expect_err("one ticket failed");
+    assert!(err.to_string().contains("1 ticket(s) could not be created"));
+
+    let log = std::fs::read_to_string(fx.work.join("temp/Tasks Tickets.md")).unwrap();
+    assert_eq!(
+        log,
+        "# Tickets for Tasks.md\n\nEpic: PROJ-9\n\n## Phase 1\n\n\
+         | Task | Summary | Status | Ticket | URL / Error |\n\
+         |------|---------|--------|--------|-------------|\n\
+         | 1 | A | created | PROJ-10 | https://jira/PROJ-10 |\n\
+         | 2 | B | existing | PROJ-3 |  |\n\
+         | 3 | C | failed |  | bad field |\n"
+    );
+}
+
+#[test]
+fn the_log_names_the_epic_made_for_epic_summary_and_covers_unreached_tasks() {
+    let fx = common::Fixture::new();
+    let path = write_file(&fx, "Tasks.md", &[("A", "feat"), ("B", "feat")]);
+    let tracker = FakeIssueTracker::new();
+    // No open epics, so the epic summary is typed; then Quit at the first ticket.
+    let prompter = ScriptedPrompter::new(None, &["Quit"]).with_inputs(&["New epic"]);
+
+    tickets::process_file(&fx.repo(), &path, &tracker, None, &prompter).unwrap();
+
+    let log = std::fs::read_to_string(fx.work.join("temp/Tasks Tickets.md")).unwrap();
+    assert!(log.contains("Epic: PROJ-1\n"), "{log}");
+    assert!(log.contains("| 1 | A | not reached |  |  |"), "{log}");
+    assert!(log.contains("| 2 | B | not reached |  |  |"), "{log}");
+}
+
+#[test]
+fn log_cells_stay_on_one_line_and_cannot_split_the_row() {
+    let report = Report {
+        epic_key: "PROJ-1".into(),
+        entries: vec![dev::commands::tickets::Entry {
+            phase: "P".into(),
+            number: 1,
+            summary: "a | b".into(),
+            outcome: dev::commands::tickets::Outcome::Failed("line one\nline two | x".into()),
+        }],
+        ..Report::default()
+    };
+
+    let log = tickets::render_log(Path::new("t.md"), &report);
+
+    assert!(
+        log.contains("| 1 | a \\| b | failed |  | line one line two \\| x |"),
+        "{log}"
+    );
+}
