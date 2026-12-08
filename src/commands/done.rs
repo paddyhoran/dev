@@ -6,7 +6,7 @@ use crate::git::conflict::Resolution;
 use crate::git::{Repo, cherry, worktree};
 use crate::issue_tracker::IssueTracker;
 use crate::jira::JiraTracker;
-use crate::picker::Prompter;
+use crate::picker::{Prompter, ask_yes_no};
 use crate::rex::{self, Sessions};
 use anyhow::{Result, bail};
 use std::collections::HashSet;
@@ -142,12 +142,6 @@ pub fn run_with_editor(
         rex.kill(&session_id)?;
     }
     Ok(())
-}
-
-/// A Yes/No picker with Yes preselected.
-fn ask_yes_no(prompter: &dyn Prompter, label: &str) -> Result<bool> {
-    let options = ["Yes".to_string(), "No".to_string()];
-    Ok(prompter.select(label, &options)? == "Yes")
 }
 
 fn candidate_label(c: &Candidate) -> String {

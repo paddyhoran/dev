@@ -47,6 +47,15 @@ your `PATH`), it also creates a Rex session named `<name>` whose terminal starts
 worktree, and switches the Rex app(s) showing your current session over to it. Rex problems only
 produce a warning; the worktree is already created by then.
 
+From a Rex terminal you are also asked **"Plan this feature with Claude?"** (a Yes/No picker, Yes by
+default). On Yes, `$EDITOR` opens on an empty buffer where you describe the feature. When you save
+and close it, the new Rex session starts `claude` with a prompt built from a built-in exploration
+template and your description: Claude interviews you about the feature in rounds, logs anything
+you defer to `temp/Follow Ups.md` (in the format `dev tickets` reads), and writes `temp/Plan.md`
+once you agree. If you leave the buffer blank, or `$EDITOR` isn't set, you just get the usual plain
+session. The question is only asked from an interactive Rex terminal. When `claude` exits the
+terminal stays open, but there is no shell in that session; open another tab for one.
+
 You now have an isolated working directory and branch. Nothing here affects `main` or any
 other feature until you explicitly merge it back.
 

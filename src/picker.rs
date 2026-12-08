@@ -26,6 +26,12 @@ pub trait Prompter {
     fn confirm(&self, message: &str) -> Result<bool>;
 }
 
+/// A Yes/No picker with Yes preselected.
+pub fn ask_yes_no(prompter: &dyn Prompter, label: &str) -> Result<bool> {
+    let options = ["Yes".to_string(), "No".to_string()];
+    Ok(prompter.select(label, &options)? == "Yes")
+}
+
 pub struct DialoguerPrompter;
 
 impl Prompter for DialoguerPrompter {

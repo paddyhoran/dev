@@ -1,13 +1,74 @@
+use crate::editor;
 use crate::git::{Repo, worktree};
-use crate::rex;
+use crate::picker::{Prompter, ask_yes_no};
+use crate::plan;
+use crate::rex::{Launcher, RexCli};
 use anyhow::{Context, Result, bail};
 use std::path::{Path, PathBuf};
 
-pub fn run(repo: &Repo, name: &str) -> Result<()> {
+pub fn run(repo: &Repo, name: &str, prompter: &dyn Prompter) -> Result<()> {
+    run_with(repo, name, prompter, &RexCli, &editor::resolve_editor)
+}
+
+/// The real flow, taking the Rex launcher and a way to find the editor as
+/// parameters so tests can drive it without a Rex server or a real editor —
+/// the same split as `commands::done::run_with_editor`.
+pub fn run_with(
+    repo: &Repo,
+    name: &str,
+    prompter: &dyn Prompter,
+    launcher: &dyn Launcher,
+    editor: &dyn Fn() -> Result<String>,
+) -> Result<()> {
     let worktree_path = create_worktree(repo, name)?;
     println!("{}", worktree_path.display());
-    rex::open_session(name, &worktree_path);
+
+    let command = if launcher.can_start_command() {
+        plan_command(prompter, editor)
+    } else {
+        None
+    };
+    launcher.open(name, &worktree_path, command.as_deref());
     Ok(())
+}
+
+/// Offer to plan the feature with Claude. Returns the command to start in the
+/// new session, or `None` to open a plain one. The worktree already exists by
+/// now, so any problem here is a warning, never an error.
+fn plan_command(
+    prompter: &dyn Prompter,
+    editor: &dyn Fn() -> Result<String>,
+) -> Option<Vec<String>> {
+    let wanted = match ask_yes_no(prompter, "Plan this feature with Claude?") {
+        Ok(wanted) => wanted,
+        Err(err) => {
+            eprintln!("dev new: could not ask about planning: {err:#}; opening a plain session");
+            return None;
+        }
+    };
+    if !wanted {
+        return None;
+    }
+
+    match describe_feature(editor) {
+        Ok(Some(description)) => Some(vec!["claude".to_string(), plan::build_prompt(&description)]),
+        Ok(None) => {
+            eprintln!("dev new: no description entered; opening a plain session");
+            None
+        }
+        Err(err) => {
+            eprintln!("dev new: could not plan: {err:#}; opening a plain session");
+            None
+        }
+    }
+}
+
+/// Open an empty buffer in the editor for the feature description. A buffer
+/// left blank means "never mind".
+fn describe_feature(editor: &dyn Fn() -> Result<String>) -> Result<Option<String>> {
+    let text = editor::edit_template(&editor()?, "")?;
+    let text = text.trim();
+    Ok((!text.is_empty()).then(|| text.to_string()))
 }
 
 /// The worktree goes in a folder named after the branch, beside the main

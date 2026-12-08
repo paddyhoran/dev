@@ -9,6 +9,7 @@ pub mod git;
 pub mod issue_tracker;
 pub mod jira;
 pub mod picker;
+pub mod plan;
 pub mod rex;
 pub mod tickets_file;
 pub mod version_file;
@@ -25,7 +26,7 @@ pub fn run() -> Result<()> {
     let repo = Repo::discover_from(&std::env::current_dir()?)?;
 
     match cli.command {
-        Command::New { name } => commands::new::run(&repo, &name),
+        Command::New { name } => commands::new::run(&repo, &name, &DialoguerPrompter),
         Command::Commit => commands::commit::run(&repo, &DialoguerPrompter),
         Command::Sync => commands::sync::run(&repo, &DialoguerPrompter),
         Command::Update => commands::update::run(&repo, &DialoguerPrompter),

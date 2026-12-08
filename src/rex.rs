@@ -1,5 +1,6 @@
 use anyhow::{Context, Result, bail};
 use serde_json::Value;
+use std::io::IsTerminal;
 use std::path::Path;
 use std::process::{Command, Output};
 
@@ -8,12 +9,17 @@ use std::process::{Command, Output};
 /// Rex app(s) showing this session over to it. Strictly best-effort: the
 /// worktree already exists by now, so a Rex failure is a warning on stderr,
 /// never an error — and stdout stays just the worktree path.
-pub fn open_session(label: &str, cwd: &Path) {
+///
+/// With a `command`, the session's terminal runs it instead of a shell, and
+/// stays open afterwards so its final output can be read.
+pub fn open_session(label: &str, cwd: &Path, command: Option<&[String]>) {
     let Ok(origin) = std::env::var("REX_BLOCK") else {
         return;
     };
 
-    let created = match run(&["new", label, "-c", &cwd.to_string_lossy(), "--json"]) {
+    let args = new_session_args(label, cwd, command);
+    let args: Vec<&str> = args.iter().map(String::as_str).collect();
+    let created = match run(&args) {
         Ok(out) if out.status.success() => String::from_utf8_lossy(&out.stdout).into_owned(),
         Ok(out) => {
             eprintln!("dev new: `rex new` failed ({})", out.status);
@@ -100,6 +106,42 @@ impl Sessions for RexCli {
     }
 }
 
+/// How `dev new` opens its Rex session, behind a trait so tests can record
+/// the request instead of running `rex`.
+pub trait Launcher {
+    /// Whether `dev new` can offer to start Claude in the new session: only
+    /// from a Rex terminal, and only where a picker can actually be shown.
+    fn can_start_command(&self) -> bool;
+
+    /// Create the session and switch to it, running `command` in it if given.
+    fn open(&self, label: &str, cwd: &Path, command: Option<&[String]>);
+}
+
+impl Launcher for RexCli {
+    fn can_start_command(&self) -> bool {
+        std::env::var("REX_BLOCK").is_ok()
+            && std::io::stdin().is_terminal()
+            && std::io::stderr().is_terminal()
+    }
+
+    fn open(&self, label: &str, cwd: &Path, command: Option<&[String]>) {
+        open_session(label, cwd, command);
+    }
+}
+
+/// The `rex new` arguments for a session called `label` in `cwd`.
+fn new_session_args(label: &str, cwd: &Path, command: Option<&[String]>) -> Vec<String> {
+    let mut args: Vec<String> = ["new", label, "-c", &cwd.to_string_lossy(), "--json"]
+        .map(String::from)
+        .to_vec();
+    if let Some(command) = command {
+        args.push("--keep-open".to_string());
+        args.push("--".to_string());
+        args.extend(command.iter().cloned());
+    }
+    args
+}
+
 /// Stdout of a `rex` call that must succeed, with Rex's own message as the error.
 fn rex_stdout(args: &[&str]) -> Result<String> {
     let out = run(args).context("could not run rex")?;
@@ -175,6 +217,32 @@ mod tests {
         assert_eq!(parse_session_ids(json, "feat").unwrap(), ["session:2"]);
         assert!(parse_session_ids(json, "nope").unwrap().is_empty());
         assert!(parse_session_ids("not json", "feat").is_err());
+    }
+
+    #[test]
+    fn a_plain_session_has_no_command() {
+        let args = new_session_args("feat", Path::new("/w/feat"), None);
+        assert_eq!(args, ["new", "feat", "-c", "/w/feat", "--json"]);
+    }
+
+    #[test]
+    fn a_command_follows_a_double_dash_and_keeps_the_terminal_open() {
+        let command = ["claude".to_string(), "do the\nthing".to_string()];
+        let args = new_session_args("feat", Path::new("/w/feat"), Some(&command));
+        assert_eq!(
+            args,
+            [
+                "new",
+                "feat",
+                "-c",
+                "/w/feat",
+                "--json",
+                "--keep-open",
+                "--",
+                "claude",
+                "do the\nthing"
+            ]
+        );
     }
 
     #[test]
