@@ -6,6 +6,8 @@ use anyhow::Result;
 pub struct Issue {
     pub key: String,
     pub summary: String,
+    /// Where the issue can be opened.
+    pub url: String,
 }
 
 /// What a tracker hands back once it has created something.

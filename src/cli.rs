@@ -41,6 +41,12 @@ pub enum Command {
     #[command(alias = "d")]
     Done,
 
+    /// Work with a tasks file
+    Tasks {
+        #[command(subcommand)]
+        command: TasksCommand,
+    },
+
     /// Create Jira tickets from a tickets file, under an epic
     #[command(alias = "t")]
     Tickets {
@@ -67,5 +73,15 @@ pub enum Command {
         /// the tickets under it
         #[arg(long, group = "epic", requires = "create_all")]
         epic_summary: Option<String>,
+    },
+}
+
+#[derive(Debug, Subcommand)]
+pub enum TasksCommand {
+    /// Record each task's ticket URL in the tasks file, from the
+    /// `<name> Tickets.md` log that `dev tickets` left beside it
+    Update {
+        /// The tasks file to update (the one given to `dev tickets`)
+        path: PathBuf,
     },
 }

@@ -476,7 +476,7 @@ fn a_run_leaves_a_log_mapping_every_task_to_its_ticket() {
          | Task | Summary | Status | Ticket | URL / Error |\n\
          |------|---------|--------|--------|-------------|\n\
          | 1 | A | created | PROJ-10 | https://jira/PROJ-10 |\n\
-         | 2 | B | existing | PROJ-3 |  |\n\
+         | 2 | B | existing | PROJ-3 | https://jira.example/browse/PROJ-3 |\n\
          | 3 | C | failed |  | bad field |\n"
     );
 }
@@ -515,5 +515,56 @@ fn log_cells_stay_on_one_line_and_cannot_split_the_row() {
     assert!(
         log.contains("| 1 | a \\| b | failed |  | line one line two \\| x |"),
         "{log}"
+    );
+}
+
+#[test]
+fn the_log_reads_back_into_the_same_rows() {
+    let fx = common::Fixture::new();
+    let path = write_file(
+        &fx,
+        "Tasks.md",
+        &[("A", "feat"), ("B", "feat"), ("C", "fix")],
+    );
+    let tracker = FakeIssueTracker::new().with_children(&[("PROJ-3", "B")]);
+    tracker.script_create_ticket(Ok(Issue {
+        key: "PROJ-10".into(),
+        url: "https://jira/PROJ-10".into(),
+    }));
+    tracker.script_create_ticket(Err("bad field"));
+    let _ = tickets::process_file(
+        &fx.repo(),
+        &path,
+        &tracker,
+        Some(&EpicChoice::Key("PROJ-9".into())),
+        &ScriptedPrompter::new(None, &[]),
+    );
+
+    let log = std::fs::read_to_string(tickets::log_path(&path)).unwrap();
+    let rows = dev::tickets_log::parse(&log);
+
+    let summary: Vec<_> = rows
+        .iter()
+        .map(|r| {
+            (
+                r.phase.as_str(),
+                r.number,
+                r.status.as_str(),
+                r.url.as_deref(),
+            )
+        })
+        .collect();
+    assert_eq!(
+        summary,
+        [
+            ("Phase 1", 1, "created", Some("https://jira/PROJ-10")),
+            (
+                "Phase 1",
+                2,
+                "existing",
+                Some("https://jira.example/browse/PROJ-3")
+            ),
+            ("Phase 1", 3, "failed", None),
+        ]
     );
 }

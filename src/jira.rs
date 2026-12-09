@@ -67,7 +67,8 @@ impl JiraTracker {
             Some(n) => args.extend(["--limit", n]),
             None => args.push("--paginate"),
         }
-        parse_search(&self.acli(&args)?)
+        let output = self.acli(&args)?;
+        parse_search(&output, &self.site()?)
     }
 
     fn site(&self) -> Result<String> {
@@ -187,7 +188,8 @@ fn check_identifier(value: &str) -> Result<()> {
 }
 
 /// `acli jira workitem search --json`: an array of `{ key, fields: { summary } }`.
-fn parse_search(json: &str) -> Result<Vec<Issue>> {
+/// `site` is the Jira host, which turns each key into its URL.
+fn parse_search(json: &str, site: &str) -> Result<Vec<Issue>> {
     let items: Vec<Value> =
         serde_json::from_str(json).context("unexpected output from `acli jira workitem search`")?;
     items
@@ -197,6 +199,7 @@ fn parse_search(json: &str) -> Result<Vec<Issue>> {
                 .as_str()
                 .context("search result without a key")?;
             Ok(Issue {
+                url: format!("https://{site}/browse/{key}"),
                 key: key.to_string(),
                 summary: item["fields"]["summary"]
                     .as_str()
@@ -238,7 +241,7 @@ mod tests {
             {"changelog": null, "fields": {"summary": "First"}, "id": "1", "key": "PROJ-2"},
             {"fields": {"summary": "Second"}, "key": "PROJ-1"}
         ]"#;
-        let issues = parse_search(json).unwrap();
+        let issues = parse_search(json, "example.atlassian.net").unwrap();
         assert_eq!(issues.len(), 2);
         assert_eq!(issues[0].key, "PROJ-2");
         assert_eq!(issues[1].summary, "Second");
@@ -246,12 +249,16 @@ mod tests {
 
     #[test]
     fn empty_search_is_no_issues() {
-        assert!(parse_search("[]").unwrap().is_empty());
+        assert!(
+            parse_search("[]", "example.atlassian.net")
+                .unwrap()
+                .is_empty()
+        );
     }
 
     #[test]
     fn search_output_that_is_not_json_is_an_error() {
-        assert!(parse_search("No work items found").is_err());
+        assert!(parse_search("No work items found", "example.atlassian.net").is_err());
     }
 
     #[test]

@@ -12,11 +12,12 @@ pub mod picker;
 pub mod plan;
 pub mod rex;
 pub mod tickets_file;
+pub mod tickets_log;
 pub mod version_file;
 
 use anyhow::Result;
 use clap::Parser;
-use cli::{Cli, Command};
+use cli::{Cli, Command, TasksCommand};
 use commands::tickets::EpicChoice;
 use git::Repo;
 use picker::DialoguerPrompter;
@@ -32,6 +33,9 @@ pub fn run() -> Result<()> {
         Command::Update => commands::update::run(&repo, &DialoguerPrompter),
         Command::Bump => commands::bump::run(&repo),
         Command::Done => commands::done::run(&repo, &DialoguerPrompter),
+        Command::Tasks { command } => match command {
+            TasksCommand::Update { path } => commands::tasks::update(&path),
+        },
         Command::Tickets {
             path,
             dry_run,

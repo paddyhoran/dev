@@ -30,6 +30,7 @@ Every command also has a single-letter alias, so `dev d` works the same as `dev 
 | `dev bump`   | `dev b`| Bump version, update changelog, tag, push  |
 | `dev done`   | `dev d`| Finish and remove a fully-merged feature   |
 | `dev tickets`| `dev t`| Create Jira tickets from a Markdown file   |
+| `dev tasks update` | | Record each ticket's URL in the tasks file |
 
 ## 1 - Creating a new feature branch
 
@@ -331,7 +332,7 @@ Epic: PROJ-9
 | Task | Summary | Status | Ticket | URL / Error |
 |------|---------|--------|--------|-------------|
 | 1 | Add export | created | PROJ-10 | https://jira.example.com/browse/PROJ-10 |
-| 2 | Crash on save | existing | PROJ-3 |  |
+| 2 | Crash on save | existing | PROJ-3 | https://jira.example.com/browse/PROJ-3 |
 | 3 | Slow startup | failed |  | the error from Jira |
 ```
 
@@ -341,7 +342,37 @@ already exist with their keys, so the latest file always has the complete mappin
 even when some tickets failed. `--dry-run` writes nothing. `dev done` runs `dev tickets` on
 `temp/Follow Ups.md`, so it leaves `temp/Follow Ups Tickets.md` the same way.
 
-Re-running is safe. Tickets whose summary already exists under the chosen epic are marked as
+### Recording the tickets in the tasks file
+
+`dev tasks update <file>` writes each ticket's URL back into the tasks file, using the log that
+`dev tickets` left beside it. `dev tasks update temp/Tasks.md` reads `temp/Tasks Tickets.md` and
+adds one line to each task, right after its last metadata line:
+
+```
+### Task 1: Add export
+
+Commit-Type: feat
+Commit-Scope: cli
+Ticket: https://jira.example.com/browse/PROJ-10
+
+Export results.
+```
+
+The full URL is recorded, not the key, so it is clickable and still makes sense if another tracker
+is used. The rest of the file is left exactly as it was, including line endings.
+
+- Tasks are matched to log rows by **phase name and task number**.
+- Only `created` and `existing` rows with a URL are recorded. The others (`failed`, `skipped`,
+  `not reached`) leave their task alone, with a note saying so.
+- Running it again is safe: a task that already has the same `Ticket:` line is left alone.
+- It is all or nothing. If a log row matches no task (or its phase name appears twice), or a task
+  already has a *different* `Ticket:` line, nothing is written and each problem is listed.
+- If the log is missing, it tells you to run `dev tickets` first. The log is kept afterwards.
+
+Once a file has `Ticket:` lines, `dev tickets` refuses it as an unknown metadata key. That is
+deliberate: its tickets already exist. `dev tickets` and `dev done` never run this for you.
+
+Re-running `dev tickets` is safe. Tickets whose summary already exists under the chosen epic are marked as
 existing and default to **Skip**, so you can pick up a run that stopped part way. Choose
 **Create anyway** if you do want a duplicate.
 

@@ -314,6 +314,7 @@ fn issues(pairs: &[(&str, &str)]) -> Vec<Issue> {
         .map(|(key, summary)| Issue {
             key: key.to_string(),
             summary: summary.to_string(),
+            url: format!("https://jira.example/browse/{key}"),
         })
         .collect()
 }

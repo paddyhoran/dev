@@ -42,8 +42,8 @@ pub struct Report {
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum Outcome {
     Created(CreatedIssue),
-    /// Already under the epic, with this key, and not recreated.
-    Existing(String),
+    /// Already under the epic, as this issue, and not recreated.
+    Existing(CreatedIssue),
     /// Declined by the user.
     Skipped,
     /// The tracker refused it, with this error.
@@ -67,7 +67,7 @@ impl Report {
         let summary = ticket.summary.clone();
         match &outcome {
             Outcome::Created(issue) => self.created.push((summary.clone(), issue.clone())),
-            Outcome::Existing(key) => self.existing.push((summary.clone(), key.clone())),
+            Outcome::Existing(issue) => self.existing.push((summary.clone(), issue.key.clone())),
             Outcome::Skipped => self.skipped.push(summary.clone()),
             Outcome::Failed(error) => self.failed.push((summary.clone(), error.clone())),
             Outcome::NotReached => self.not_reached.push(summary.clone()),
@@ -191,7 +191,7 @@ pub fn render_log(source: &Path, report: &Report) -> String {
         }
         let (status, key, url) = match &entry.outcome {
             Outcome::Created(issue) => ("created", issue.key.as_str(), issue.url.as_str()),
-            Outcome::Existing(key) => ("existing", key.as_str(), ""),
+            Outcome::Existing(issue) => ("existing", issue.key.as_str(), issue.url.as_str()),
             Outcome::Skipped => ("skipped", "", ""),
             Outcome::Failed(error) => ("failed", "", error.as_str()),
             Outcome::NotReached => ("not reached", "", ""),
@@ -270,14 +270,14 @@ pub fn run(
                 report.record(&phase.name, ticket, Outcome::NotReached);
                 continue;
             }
-            let existing_key = take_existing(&mut existing, &ticket.summary);
+            let existing_issue = take_existing(&mut existing, &ticket.summary);
             quit = process(
                 project,
                 tracker,
                 prompter,
                 &phase.name,
                 ticket,
-                existing_key,
+                existing_issue,
                 &mut report,
             )?;
         }
@@ -316,9 +316,9 @@ pub fn run_create_all(
     for phase in &file.phases {
         println!("\n{}", phase.name);
         for ticket in &phase.tickets {
-            if let Some(key) = take_existing(&mut existing, &ticket.summary) {
-                println!("Exists {key} {}", ticket.summary);
-                report.record(&phase.name, ticket, Outcome::Existing(key));
+            if let Some(issue) = take_existing(&mut existing, &ticket.summary) {
+                println!("Exists {} {}", issue.key, ticket.summary);
+                report.record(&phase.name, ticket, Outcome::Existing(issue));
                 continue;
             }
             match tracker.create_ticket(project, &report.epic_key, &new_ticket(ticket)?) {
@@ -339,27 +339,32 @@ pub fn run_create_all(
     Ok(report)
 }
 
-/// The tickets already under `epic_key`, as the keys found per summary, so a
-/// summary repeated in the file only matches as many tickets as already exist.
+/// The tickets already under `epic_key`, as the issues found per summary, so
+/// a summary repeated in the file only matches as many tickets as already
+/// exist.
 fn existing_children(
     tracker: &dyn IssueTracker,
     epic_key: &str,
-) -> Result<HashMap<String, Vec<String>>> {
-    let mut existing: HashMap<String, Vec<String>> = HashMap::new();
+) -> Result<HashMap<String, Vec<CreatedIssue>>> {
+    let mut existing: HashMap<String, Vec<CreatedIssue>> = HashMap::new();
     for child in tracker.list_children(epic_key)? {
-        existing.entry(child.summary).or_default().push(child.key);
+        existing
+            .entry(child.summary)
+            .or_default()
+            .push(CreatedIssue {
+                key: child.key,
+                url: child.url,
+            });
     }
     Ok(existing)
 }
 
-/// Returns the epic's key and its existing children, as a count per summary
-/// so a summary repeated in the file only matches as many tickets as already
-/// exist. Each entry is the keys of the children with that summary.
+/// Returns the epic's key and its existing children, as `existing_children`.
 fn choose_epic(
     project: &str,
     tracker: &dyn IssueTracker,
     prompter: &dyn Prompter,
-) -> Result<(String, HashMap<String, Vec<String>>)> {
+) -> Result<(String, HashMap<String, Vec<CreatedIssue>>)> {
     let epics = tracker.list_open_epics(project, EPIC_LIMIT)?;
     if epics.len() >= EPIC_LIMIT {
         println!("Showing the {EPIC_LIMIT} newest open epics; older ones are not listed.");
@@ -394,9 +399,12 @@ fn choose_epic(
     }
 }
 
-fn take_existing(existing: &mut HashMap<String, Vec<String>>, summary: &str) -> Option<String> {
-    let keys = existing.get_mut(summary)?;
-    (!keys.is_empty()).then(|| keys.remove(0))
+fn take_existing(
+    existing: &mut HashMap<String, Vec<CreatedIssue>>,
+    summary: &str,
+) -> Option<CreatedIssue> {
+    let issues = existing.get_mut(summary)?;
+    (!issues.is_empty()).then(|| issues.remove(0))
 }
 
 /// Offer one ticket. Returns true when the user quit.
@@ -406,7 +414,7 @@ fn process(
     prompter: &dyn Prompter,
     phase: &str,
     ticket: &Ticket,
-    existing_key: Option<String>,
+    existing_issue: Option<CreatedIssue>,
     report: &mut Report,
 ) -> Result<bool> {
     let new_ticket = new_ticket(ticket)?;
@@ -414,9 +422,9 @@ fn process(
 
     // Something that already exists defaults to Skip, so the safe answer is
     // always the first one offered.
-    let options: Vec<String> = match &existing_key {
-        Some(key) => {
-            println!("(already exists as {key})");
+    let options: Vec<String> = match &existing_issue {
+        Some(issue) => {
+            println!("(already exists as {})", issue.key);
             [SKIP, CREATE_ANYWAY, QUIT]
         }
         None => [CREATE, SKIP, QUIT],
@@ -439,8 +447,8 @@ fn process(
             report,
         ),
         SKIP => {
-            match existing_key {
-                Some(key) => report.record(phase, ticket, Outcome::Existing(key)),
+            match existing_issue {
+                Some(issue) => report.record(phase, ticket, Outcome::Existing(issue)),
                 None => report.record(phase, ticket, Outcome::Skipped),
             }
             Ok(false)
